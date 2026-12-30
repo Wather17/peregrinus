@@ -1,5 +1,8 @@
 package org.peregrinus.app.feature.progress
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.math.ceil
 
 /**
@@ -151,12 +154,12 @@ sealed interface ProgressSnapshot {
 object ProgressCalculator {
     const val DEFAULT_PACE_WINDOW_DAYS: Int = 30
     const val DEFAULT_MINIMUM_ACTIVE_DAYS: Int = 3
-    private const val MILLIS_PER_DAY: Long = 86_400_000L
 
     fun calculate(
         corpus: List<ProgressCorpusVerse>,
         events: List<ProgressReadingEvent>,
         todayEpochDay: Long,
+        recordedAtZoneId: ZoneId = ZoneOffset.UTC,
         corpusComplete: Boolean = true,
         paceWindowDays: Int = DEFAULT_PACE_WINDOW_DAYS,
         minimumActiveDays: Int = DEFAULT_MINIMUM_ACTIVE_DAYS,
@@ -270,7 +273,10 @@ object ProgressCalculator {
                     .thenByDescending { it.id },
             )
             .map { event ->
-                val recordedEpochDay = floorDiv(event.recordedAtEpochMillis, MILLIS_PER_DAY)
+                val recordedEpochDay = Instant.ofEpochMilli(event.recordedAtEpochMillis)
+                    .atZone(recordedAtZoneId)
+                    .toLocalDate()
+                    .toEpochDay()
                 val eventWords = prefixWords[event.lastOrdinal + 1] - prefixWords[event.firstOrdinal]
                 ReadingHistoryEntry(
                     eventId = event.id,

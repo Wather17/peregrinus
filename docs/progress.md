@@ -20,7 +20,7 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 ## Histórico de leitura
 
 - Ordenado pela **data real de leitura** (`readEpochDay` decrescente), com desempate por `recordedAtEpochMillis` e `eventId`.
-- Eventos com `readEpochDay < recordedEpochDay` (em UTC) são marcados como `isRetroactive = true` e exibidos com `(Retroativo)`.
+- Eventos com `readEpochDay` anterior à data local derivada de `recordedAtEpochMillis` são marcados como `isRetroactive = true` e exibidos com `(Retroativo)`. O bridge/rota usa `ZoneId.systemDefault()` por padrão; o cálculo puro aceita uma zona explícita e usa UTC determinística por padrão.
 - Eventos revertidos (`reverted = true`) são excluídos do histórico ativo, dos totais e da estimativa.
 - Exibe apenas referências canônicas (`bookId cap:vers–cap:vers`), nunca texto bíblico.
 

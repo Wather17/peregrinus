@@ -1,5 +1,7 @@
 package org.peregrinus.app.feature.progress
 
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -160,6 +162,50 @@ class ProgressCalculatorTest {
         assertFalse(ready.history[2].isRetroactive)
         assertEquals("2024-02-29", ProgressCalculator.formatIsoEpochDay(ready.history[2].readEpochDay))
         assertEquals("synthetic_a 2:1", ready.history[1].rangeLabel)
+    }
+
+    @Test
+    fun retroactivityUsesInjectedLocalRecordedDateAndKeepsHistoryAndPace() {
+        val acreZone = ZoneId.of("America/Rio_Branco")
+        val events = listOf(
+            // 01:00 UTC is still 20:00 on the previous local date in Acre.
+            ProgressReadingEvent(
+                1L,
+                0,
+                0,
+                readEpochDay = today,
+                recordedAtEpochMillis = Instant.parse("2024-03-11T01:00:00Z").toEpochMilli(),
+            ),
+            // This was genuinely read on the previous local date.
+            ProgressReadingEvent(
+                2L,
+                1,
+                1,
+                readEpochDay = today - 1,
+                recordedAtEpochMillis = Instant.parse("2024-03-11T01:05:00Z").toEpochMilli(),
+            ),
+            ProgressReadingEvent(
+                3L,
+                2,
+                2,
+                readEpochDay = today - 2,
+                recordedAtEpochMillis = Instant.parse("2024-03-10T01:10:00Z").toEpochMilli(),
+            ),
+        )
+
+        val ready = ProgressCalculator.calculate(
+            corpus = syntheticCorpus(),
+            events = events,
+            todayEpochDay = today,
+            recordedAtZoneId = acreZone,
+        ) as ProgressSnapshot.Ready
+
+        assertEquals(listOf(1L, 2L, 3L), ready.history.map { it.eventId })
+        assertEquals(listOf(false, true, true), ready.history.map { it.isRetroactive })
+        val estimate = ready.estimate as CompletionEstimate.Estimated
+        assertEquals(3, estimate.activeDaysInWindow)
+        assertEquals(2.0, estimate.averageWordsPerCalendarDay, 1e-9)
+        assertEquals(70L, estimate.remainingCalendarDaysEstimate)
     }
 
     @Test

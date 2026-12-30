@@ -1,5 +1,6 @@
 package org.peregrinus.app.feature.progress
 
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -68,6 +69,7 @@ object ProgressRepositoryBridge {
     fun observeProgress(
         repository: ReadingRepository,
         todayEpochDay: () -> Long,
+        recordedAtZoneId: ZoneId = ZoneId.systemDefault(),
         completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
         paceWindowDays: Int = ProgressCalculator.DEFAULT_PACE_WINDOW_DAYS,
         minimumActiveDays: Int = ProgressCalculator.DEFAULT_MINIMUM_ACTIVE_DAYS,
@@ -81,6 +83,7 @@ object ProgressRepositoryBridge {
                         repository = repository,
                         events = events,
                         todayEpochDay = todayEpochDay(),
+                        recordedAtZoneId = recordedAtZoneId,
                         completenessVerifier = completenessVerifier,
                         paceWindowDays = paceWindowDays,
                         minimumActiveDays = minimumActiveDays,
@@ -101,6 +104,7 @@ object ProgressRepositoryBridge {
         repository: ReadingRepository,
         events: List<ReadingEventEntity>,
         todayEpochDay: Long,
+        recordedAtZoneId: ZoneId,
         completenessVerifier: CorpusCompletenessVerifier,
         paceWindowDays: Int,
         minimumActiveDays: Int,
@@ -121,6 +125,7 @@ object ProgressRepositoryBridge {
                 corpus = corpusEntities.map { it.toProgressCorpusVerse() },
                 events = events.map { it.toProgressReadingEvent() },
                 todayEpochDay = todayEpochDay,
+                recordedAtZoneId = recordedAtZoneId,
                 corpusComplete = true,
                 paceWindowDays = paceWindowDays,
                 minimumActiveDays = minimumActiveDays,
