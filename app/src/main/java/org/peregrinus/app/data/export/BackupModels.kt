@@ -74,6 +74,8 @@ enum class BackupErrorCode {
     CORPUS_UNVERIFIED,
     FINGERPRINT_MISMATCH,
     RANGE_OUT_OF_BOUNDS,
+    OVERWRITE_CONFIRMATION_REQUIRED,
+    STORAGE_ERROR,
 }
 
 sealed interface BackupResult<out T> {
