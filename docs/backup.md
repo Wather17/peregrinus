@@ -76,19 +76,19 @@ Regras implementadas em `LocalBackupRepository`:
      - Qualquer falha no meio da transação executa rollback completo e retorna `STORAGE_ERROR`.
    - Não altera preferências do `DataStore` (fora do escopo do backup v1).
 
-## Adapter SAF independente e E/S limitada (preparados, não conectados ao Plano)
+## Adapter SAF e integração na aba Plano (`BackupActionsSection`)
 
+- **`PeregrinusContainer.localBackupRepository`:** instancia `LocalBackupRepository(database)` reutilizando o único `PeregrinusDatabase` do processo (zero nova instância de banco).
 - **`BackupStreamIo`:** lê em blocos com teto estrito de `2 MiB` (`MAX_BACKUP_BYTES`) **antes** de alocar/exceder o stream (no máximo `maxBytes + 1` byte de sonda), decodifica/codifica UTF-8 em modo estrito (`CodingErrorAction.REPORT`, rejeitando sequências inválidas sem caractere substituto) e mapeia `IOException` para `STORAGE_ERROR`.
 - **`BackupActionsStateHolder`:** guarda `isBusy` (bloqueia double-submit em export/import/confirmação), feedback de loading/sucesso/erro e `pendingImport` contendo exatamente o `rawJson` já lido/validado — confirmar substituição **nunca** reabre outra URI nem perde o payload; cancelar limpa sem gravar nada.
-- **`BackupActionsSection` / `BackupActionsContent`:** usa `ActivityResultContracts.CreateDocument("application/json")` e `ActivityResultContracts.OpenDocument()` (`arrayOf("application/json")`), acessando exclusivamente a `Uri` escolhida pelo usuário via `ContentResolver` (nenhuma permissão ampla no `AndroidManifest.xml`). Na exportação, o arquivo de saída só é aberto após `exportBackup` retornar `Success`.
-- Não altera `MainActivity.kt`, `PlanRoute`, Plano ou navegação nesta rodada (aguarda merge do PR `#21`).
+- **`BackupActionsSection` / `BackupActionsContent`:** usa `ActivityResultContracts.CreateDocument("application/json")` e `ActivityResultContracts.OpenDocument()` (`arrayOf("application/json")`), acessando exclusivamente a `Uri` escolhida pelo usuário via `ContentResolver` (nenhuma permissão ampla no `AndroidManifest.xml`), com `contentDescription` no indicador de progresso e `LiveRegionMode.Polite` no feedback. Na exportação, o arquivo de saída só é aberto após `exportBackup` retornar `Success`.
+- **Coerência pós-importação:** conectada no slot `trailingContent` de `PlanConfigScreen` dentro de `PlanRoute` (`MainActivity.kt`), preservando **Hoje**, **Progresso** e a guarda de corrida `draftRevision`/`submittedRevision` do `#19`. Quando `summary.planUpdated == true`, `PlanConfigStateHolder.onExternalPlanImported(...)` sincroniza os campos do formulário com o plano recém-importado e incrementa `draftRevision` para proteger contra saves antigos em voo.
 
-## Pendente após merge do PR #21 (`#7`)
+## Pendente após desbloqueio de `#3`
 
-1. Conectar `BackupActionsSection` na aba **Plano** usando instância compartilhada de `LocalBackupRepository(container.database)` e linkar `docs/backup.md` em `docs/README.md`.
-2. Quando `#3` for resolvida com fonte ARA autorizada, injetar o `CorpusCompletenessVerifier` real no composition root (`PeregrinusContainer`).
+1. Quando `#3` for resolvida com fonte ARA autorizada, injetar o `CorpusCompletenessVerifier` real no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`RangeNormalizerTest`, `BackupJsonCodecTest`, `BackupStreamIoTest`, `BackupActionsStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `BackupRepositoryIntegrationTest` e `BackupActionsComposeTest` (Room/Robolectric/Compose), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`RangeNormalizerTest`, `BackupJsonCodecTest`, `BackupStreamIoTest`, `BackupActionsStateHolderTest`, `PlanConfigStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
+- `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest`, `PeregrinusAppTest` (Room/Robolectric/Compose), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).

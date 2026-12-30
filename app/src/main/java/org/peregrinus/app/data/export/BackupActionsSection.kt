@@ -25,6 +25,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +38,7 @@ import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
 
 /**
- * Independent SAF + Compose adapter receiving a shared [LocalBackupRepository].
- * Not wired into MainActivity / PlanRoute yet (pending PR #21 merge).
+ * SAF + Compose adapter receiving a shared [LocalBackupRepository] from PeregrinusContainer.
  *
  * Uses ActivityResultContracts.CreateDocument / OpenDocument with "application/json"
  * exclusively on the user-selected URI (zero broad storage permissions in manifest).
@@ -45,6 +48,7 @@ fun BackupActionsSection(
     backupRepository: LocalBackupRepository,
     modifier: Modifier = Modifier,
     completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
+    onImportCompleted: (BackupImportSummary) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -109,6 +113,9 @@ fun BackupActionsSection(
                             )
                         }
                         holder.onImportAttemptResult(rawJson, importResult)
+                        if (importResult is BackupResult.Success) {
+                            onImportCompleted(importResult.value)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -155,6 +162,9 @@ fun BackupActionsSection(
                         )
                     }
                     holder.onImportAttemptResult(rawJson, importResult)
+                    if (importResult is BackupResult.Success) {
+                        onImportCompleted(importResult.value)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -196,7 +206,13 @@ fun BackupActionsContent(
             )
 
             if (state.isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = state.busyLabel ?: "Processando backup"
+                        },
+                )
                 state.busyLabel?.let { label ->
                     Text(
                         text = label,
@@ -235,6 +251,7 @@ fun BackupActionsContent(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
