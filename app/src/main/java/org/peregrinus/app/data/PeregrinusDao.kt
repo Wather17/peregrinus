@@ -42,6 +42,9 @@ interface PeregrinusDao {
     @Query("SELECT * FROM completed_ranges ORDER BY first_ordinal ASC")
     suspend fun getCompletedRanges(): List<CompletedRangeEntity>
 
+    @Query("SELECT COUNT(*) FROM completed_ranges")
+    suspend fun getCompletedRangeCount(): Int
+
     @Query("DELETE FROM completed_ranges")
     suspend fun clearCompletedRanges()
 
@@ -58,6 +61,9 @@ interface PeregrinusDao {
 
     @Query("SELECT * FROM reading_events ORDER BY read_epoch_day DESC, recorded_at_epoch_millis DESC, id DESC")
     fun observeReadingEvents(): Flow<List<ReadingEventEntity>>
+
+    @Query("SELECT COUNT(*) FROM reading_events")
+    suspend fun getReadingEventCount(): Int
 
     @Query("SELECT * FROM reading_events WHERE reverted = 0 ORDER BY read_epoch_day ASC, id ASC")
     suspend fun getActiveReadingEvents(): List<ReadingEventEntity>

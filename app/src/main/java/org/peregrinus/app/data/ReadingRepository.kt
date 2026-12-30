@@ -54,18 +54,86 @@ class ReadingRepository(
 
     /**
      * Atomically validates and replaces corpus metadata without storing biblical text.
+     *
+     * Enforces contiguous zero-based ordinals, bijective bookOrder/bookId mapping, and
+     * strictly increasing canonical (bookOrder, chapter, verse) order. When any reading
+     * history (including reverted events) or completed range exists, replacement is
+     * permitted only if the corpus size and every ordinal-to-reference mapping remain
+     * identical (allowing word-count corrections without shifting progress).
      */
     suspend fun replaceCorpus(verses: List<CorpusVerseEntity>) {
+        validateCorpus(verses)
+        database.withTransaction {
+            val hasHistoryOrProgress =
+                dao.getReadingEventCount() > 0 || dao.getCompletedRangeCount() > 0
+            if (hasHistoryOrProgress) {
+                val existing = dao.getAllCorpusVerses()
+                validateCorpusCompatibility(existing, verses)
+            }
+            dao.replaceCorpus(verses)
+        }
+    }
+
+    private fun validateCorpus(verses: List<CorpusVerseEntity>) {
         require(verses.isNotEmpty()) { "corpus must not be empty" }
+        val bookIdByOrder = mutableMapOf<Int, String>()
+        val bookOrderById = mutableMapOf<String, Int>()
         for ((index, verse) in verses.withIndex()) {
             require(verse.ordinal == index) { "corpus ordinals must be contiguous starting at 0" }
             require(verse.bookId.isNotBlank()) { "bookId must not be blank" }
             require(verse.bookOrder in 1..66) { "bookOrder must be between 1 and 66" }
             require(verse.chapter > 0 && verse.verse > 0) { "chapter and verse must be positive" }
             require(verse.wordCount > 0) { "wordCount must be positive" }
+
+            val existingBookId = bookIdByOrder[verse.bookOrder]
+            if (existingBookId == null) {
+                bookIdByOrder[verse.bookOrder] = verse.bookId
+            } else {
+                require(existingBookId == verse.bookId) {
+                    "bookOrder ${verse.bookOrder} maps to multiple bookIds: $existingBookId and ${verse.bookId}"
+                }
+            }
+            val existingBookOrder = bookOrderById[verse.bookId]
+            if (existingBookOrder == null) {
+                bookOrderById[verse.bookId] = verse.bookOrder
+            } else {
+                require(existingBookOrder == verse.bookOrder) {
+                    "bookId ${verse.bookId} maps to multiple bookOrders: $existingBookOrder and ${verse.bookOrder}"
+                }
+            }
+
+            if (index > 0) {
+                val prev = verses[index - 1]
+                val strictlyAfter = verse.bookOrder > prev.bookOrder ||
+                    (verse.bookOrder == prev.bookOrder &&
+                        (verse.chapter > prev.chapter ||
+                            (verse.chapter == prev.chapter && verse.verse > prev.verse)))
+                require(strictlyAfter) {
+                    "corpus must be strictly ordered by canonical (bookOrder, chapter, verse)"
+                }
+            }
         }
-        database.withTransaction {
-            dao.replaceCorpus(verses)
+    }
+
+    private fun validateCorpusCompatibility(
+        existing: List<CorpusVerseEntity>,
+        incoming: List<CorpusVerseEntity>,
+    ) {
+        require(incoming.size == existing.size) {
+            "Cannot change corpus size from ${existing.size} to ${incoming.size} while reading history or progress exists"
+        }
+        for (index in existing.indices) {
+            val current = existing[index]
+            val next = incoming[index]
+            require(
+                current.ordinal == next.ordinal &&
+                    current.bookId == next.bookId &&
+                    current.bookOrder == next.bookOrder &&
+                    current.chapter == next.chapter &&
+                    current.verse == next.verse,
+            ) {
+                "Cannot remap ordinal $index while reading history or progress exists"
+            }
         }
     }
 

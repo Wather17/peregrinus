@@ -160,17 +160,146 @@ class ReadingRepositoryTest {
             this[1] = this[1].copy(verse = this[0].verse)
         }
 
-        var failed = false
+        var daoFailed = false
+        try {
+            // Exercise the DAO transaction rollback path directly because repository validation rejects duplicates beforehand.
+            db.peregrinusDao().replaceCorpus(duplicateReference)
+        } catch (_: SQLiteConstraintException) {
+            daoFailed = true
+        }
+
+        assertTrue(daoFailed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(listOf(CompletedRangeEntity(0, 1)), repository.getCompletedRanges())
+        assertEquals(1, repository.observeReadingEvents().first().size)
+
+        var repoFailed = false
         try {
             repository.replaceCorpus(duplicateReference)
-        } catch (_: SQLiteConstraintException) {
+        } catch (_: IllegalArgumentException) {
+            repoFailed = true
+        }
+
+        assertTrue(repoFailed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+    }
+
+    @Test
+    fun smallerCorpusReplacementWithProgressIsRejectedAndPreservesAllData() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        repository.savePlan(validWeeklyPlan())
+        repository.recordReading(0, 2, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+
+        var failed = false
+        try {
+            repository.replaceCorpus(syntheticCorpus().take(2))
+        } catch (_: IllegalArgumentException) {
             failed = true
         }
 
         assertTrue(failed)
         assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(validWeeklyPlan(), repository.getPlan())
+        assertEquals(listOf(CompletedRangeEntity(0, 2)), repository.getCompletedRanges())
+        assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun alteredReferenceCorpusReplacementWithProgressIsRejected() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        repository.savePlan(validWeeklyPlan())
+        repository.recordReading(0, 1, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        val shifted = syntheticCorpus().mapIndexed { index, verse ->
+            if (index == 3) verse.copy(chapter = 2, verse = 1) else verse
+        }
+
+        var failed = false
+        try {
+            repository.replaceCorpus(shifted)
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(validWeeklyPlan(), repository.getPlan())
         assertEquals(listOf(CompletedRangeEntity(0, 1)), repository.getCompletedRanges())
         assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun revertedOnlyHistoryStillProtectsCorpusMapping() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        val eventId = repository.recordReading(0, 1, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        assertTrue(repository.undoEvent(eventId))
+        assertTrue(repository.getCompletedRanges().isEmpty())
+
+        var failed = false
+        try {
+            repository.replaceCorpus(syntheticCorpus().take(3))
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun corpusReplacementWithIdenticalReferencesUpdatesWordCountsAndPreservesProgress() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        repository.savePlan(validWeeklyPlan())
+        repository.recordReading(0, 1, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        val recounted = syntheticCorpus().map { it.copy(wordCount = it.wordCount + 5) }
+
+        repository.replaceCorpus(recounted)
+
+        assertEquals(recounted, repository.getCorpusVerses())
+        assertEquals(validWeeklyPlan(), repository.getPlan())
+        assertEquals(listOf(CompletedRangeEntity(0, 1)), repository.getCompletedRanges())
+        assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun outOfOrderAndNonBijectiveBookMappingsAreRejected() = runBlocking {
+        val outOfOrder = listOf(
+            CorpusVerseEntity(ordinal = 0, bookId = "gen", bookOrder = 1, chapter = 1, verse = 2, wordCount = 10),
+            CorpusVerseEntity(ordinal = 1, bookId = "gen", bookOrder = 1, chapter = 1, verse = 1, wordCount = 20),
+        )
+        var orderFailed = false
+        try {
+            repository.replaceCorpus(outOfOrder)
+        } catch (_: IllegalArgumentException) {
+            orderFailed = true
+        }
+        assertTrue(orderFailed)
+
+        val sameOrderDifferentId = listOf(
+            CorpusVerseEntity(ordinal = 0, bookId = "gen", bookOrder = 1, chapter = 1, verse = 1, wordCount = 10),
+            CorpusVerseEntity(ordinal = 1, bookId = "exo", bookOrder = 1, chapter = 1, verse = 2, wordCount = 20),
+        )
+        var sameOrderFailed = false
+        try {
+            repository.replaceCorpus(sameOrderDifferentId)
+        } catch (_: IllegalArgumentException) {
+            sameOrderFailed = true
+        }
+        assertTrue(sameOrderFailed)
+
+        val sameIdDifferentOrder = listOf(
+            CorpusVerseEntity(ordinal = 0, bookId = "gen", bookOrder = 1, chapter = 1, verse = 1, wordCount = 10),
+            CorpusVerseEntity(ordinal = 1, bookId = "gen", bookOrder = 2, chapter = 1, verse = 1, wordCount = 20),
+        )
+        var sameIdFailed = false
+        try {
+            repository.replaceCorpus(sameIdDifferentOrder)
+        } catch (_: IllegalArgumentException) {
+            sameIdFailed = true
+        }
+        assertTrue(sameIdFailed)
+
+        assertTrue(repository.getCorpusVerses().isEmpty())
     }
 
     @Test

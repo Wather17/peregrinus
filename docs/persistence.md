@@ -17,6 +17,12 @@ O Peregrinus persiste dados exclusivamente no dispositivo, sem conta, backend ou
 - `PeregrinusDatabase` usa `exportSchema = true` e mantém `MIGRATIONS` explícito (sem `fallbackToDestructiveMigration()`).
 - Ao evoluir `version`, adicione a `Migration(n, n + 1)` correspondente e versione o JSON gerado em `app/schemas/`.
 
+## Integridade na substituição do corpus (`replaceCorpus`)
+
+- Valida ordinais contíguos a partir de `0`, correspondência unívoca entre `book_order` e `book_id` e ordenação estritamente crescente por `(book_order, chapter, verse)`.
+- Dentro da mesma transação Room (`withTransaction`), se houver qualquer registro em `reading_events` (inclusive revertidos) ou `completed_ranges`, a substituição só é aceita quando o tamanho total e todo mapeamento `ordinal -> (book_id, book_order, chapter, verse)` permanecem idênticos (permitindo apenas atualização de `word_count` sem deslocar histórico ou progresso).
+- Entradas menores, maiores, fora de ordem ou remapeadas são rejeitadas antes de alterar qualquer tabela, preservando plano, corpus, intervalos e eventos.
+
 ## Preferências (DataStore)
 
 `UserPreferencesStore` armazena apenas opções simples de interface (`theme_mode` e `show_estimated_time`) em `peregrinus_preferences`.
