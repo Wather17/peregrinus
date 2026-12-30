@@ -131,6 +131,16 @@ def write_atomic(path: Path, payload: bytes) -> None:
             os.unlink(temp_path)
 
 
+def validate_distinct_paths(input_path: Path, manifest_path: Path, output_path: Path) -> None:
+    try:
+        output_resolved = output_path.resolve()
+        protected_paths = (input_path.resolve(), manifest_path.resolve())
+    except (OSError, RuntimeError) as exc:
+        raise InputError("could not resolve input, manifest, and output paths") from exc
+    if output_resolved in protected_paths:
+        raise InputError("output path must be distinct from input and manifest paths")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="local structured source JSON")
@@ -138,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path, help="destination corpus JSON")
     args = parser.parse_args(argv)
     try:
+        validate_distinct_paths(args.input, args.manifest, args.output)
         dataset = build_dataset(read_json(args.input), read_json(args.manifest))
         payload = (json.dumps(dataset, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         write_atomic(args.output, payload)

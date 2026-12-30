@@ -96,6 +96,40 @@ class GenerateDatasetTests(unittest.TestCase):
                     generate_dataset.write_atomic(output, b"next")
             self.assertEqual(b"previous", output.read_bytes())
 
+    def test_output_collisions_preserve_both_input_files_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source, manifest = fixture_data()
+            source_path, manifest_path = root / "source.json", root / "manifest.json"
+            source_path.write_text(json.dumps(source), encoding="utf-8")
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            for output in (source_path, manifest_path):
+                with self.subTest(output=output.name):
+                    source_before = source_path.read_bytes()
+                    manifest_before = manifest_path.read_bytes()
+                    result = generate_dataset.main([
+                        "--input", str(source_path), "--manifest", str(manifest_path), "--output", str(output)
+                    ])
+                    self.assertEqual(1, result)
+                    self.assertEqual(source_before, source_path.read_bytes())
+                    self.assertEqual(manifest_before, manifest_path.read_bytes())
+
+    def test_output_symlink_collision_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source, manifest = fixture_data()
+            source_path, manifest_path = root / "source.json", root / "manifest.json"
+            alias_path = root / "source-alias.json"
+            source_path.write_text(json.dumps(source), encoding="utf-8")
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            alias_path.symlink_to(source_path)
+            source_before = source_path.read_bytes()
+            result = generate_dataset.main([
+                "--input", str(source_path), "--manifest", str(manifest_path), "--output", str(alias_path)
+            ])
+            self.assertEqual(1, result)
+            self.assertEqual(source_before, source_path.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()
