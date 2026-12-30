@@ -3,6 +3,7 @@ package org.peregrinus.app.domain
 import java.time.DayOfWeek
 import java.time.LocalDate
 import kotlin.math.ceil
+import org.peregrinus.app.feature.plan.ReadingSchedule
 
 /** A corpus row in stable canonical order. [ordinal] is zero-based and contiguous. */
 data class CorpusVerse(
@@ -72,6 +73,51 @@ object AdaptivePlanner {
         readingDays: Set<DayOfWeek>,
         dailyWordLimit: Long,
         margin: Double = 0.0,
+    ): AdaptivePlan = planInternal(
+        corpus = corpus,
+        completed = completed,
+        today = today,
+        endDate = endDate,
+        hasReadingDays = readingDays.isNotEmpty(),
+        isReadingDay = { date -> date.dayOfWeek in readingDays },
+        dailyWordLimit = dailyWordLimit,
+        margin = margin,
+    )
+
+    /**
+     * Plans using an exact [ReadingSchedule] (weekly bitmask or cyclic pattern such as 12x36
+     * anchored on a date). Uses the same calendar predicate for active scheduling, rest days,
+     * overdue redistribution, and feasible deadline suggestions.
+     */
+    fun plan(
+        corpus: List<CorpusVerse>,
+        completed: Collection<VerseRange>,
+        today: LocalDate,
+        endDate: LocalDate,
+        schedule: ReadingSchedule,
+        dailyWordLimit: Long,
+        margin: Double = 0.0,
+    ): AdaptivePlan = planInternal(
+        corpus = corpus,
+        completed = completed,
+        today = today,
+        endDate = endDate,
+        // ReadingSchedule invariants guarantee at least one reading day per week or cycle.
+        hasReadingDays = true,
+        isReadingDay = { date -> schedule.isReadingDay(date.toEpochDay()) },
+        dailyWordLimit = dailyWordLimit,
+        margin = margin,
+    )
+
+    private fun planInternal(
+        corpus: List<CorpusVerse>,
+        completed: Collection<VerseRange>,
+        today: LocalDate,
+        endDate: LocalDate,
+        hasReadingDays: Boolean,
+        isReadingDay: (LocalDate) -> Boolean,
+        dailyWordLimit: Long,
+        margin: Double,
     ): AdaptivePlan {
         require(dailyWordLimit > 0) { "dailyWordLimit must be positive" }
         require(margin in 0.0..0.9) { "margin must be between 0.0 and 0.9" }
@@ -84,12 +130,12 @@ object AdaptivePlanner {
         val words = remaining.sumOf { it.wordCount.toLong() }
         if (words == 0L) return AdaptivePlan(PlanStatus.COMPLETE, emptyList(), 0L, 0, null)
 
-        if (readingDays.isEmpty()) {
+        if (!hasReadingDays) {
             return AdaptivePlan(PlanStatus.NO_READING_DAYS, emptyList(), words, 0, null)
         }
 
         val deadlinePassed = endDate.isBefore(today)
-        val candidateDates = if (deadlinePassed) emptyList() else readingDates(today, endDate, readingDays)
+        val candidateDates = if (deadlinePassed) emptyList() else readingDates(today, endDate, isReadingDay)
 
         // An indivisible unread verse larger than dailyWordLimit cannot be fixed by adding dates.
         val maxRemainingVerseWords = remaining.maxOf { it.wordCount.toLong() }
@@ -107,9 +153,9 @@ object AdaptivePlanner {
         if (deadlinePassed) {
             // Preserve the selected reading days: start from today if selected, otherwise the next valid day.
             val optimalSessions = packGreedilyByLimit(remaining, dailyWordLimit)
-            val futureDates = readingDatesForCount(today, readingDays, optimalSessions.size)
+            val futureDates = readingDatesForCount(today, isReadingDay, optimalSessions.size)
             val slotsWithReserve = reserveAdjustedSlots(optimalSessions.size, margin)
-            val suggested = dateAfterReadingSlots(today, readingDays, slotsWithReserve)
+            val suggested = dateAfterReadingSlots(today, isReadingDay, slotsWithReserve)
             return AdaptivePlan(
                 status = PlanStatus.DEADLINE_PASSED,
                 readings = scheduleReadings(optimalSessions, futureDates),
@@ -140,7 +186,7 @@ object AdaptivePlanner {
             val optimalSessions = packGreedilyByLimit(remaining, dailyWordLimit)
             if (optimalSessions.size > plannedSlots) {
                 val slotsWithReserve = reserveAdjustedSlots(optimalSessions.size, margin)
-                val suggested = dateAfterReadingSlots(today, readingDays, slotsWithReserve)
+                val suggested = dateAfterReadingSlots(today, isReadingDay, slotsWithReserve)
                 return AdaptivePlan(
                     status = PlanStatus.OVER_LIMIT,
                     readings = emptyList(),
@@ -365,24 +411,38 @@ object AdaptivePlanner {
         }) { "corpus must be in canonical book/chapter/verse order" }
     }
 
-    private fun readingDates(today: LocalDate, endDate: LocalDate, days: Set<DayOfWeek>): List<LocalDate> {
-        if (endDate.isBefore(today) || days.isEmpty()) return emptyList()
-        return generateSequence(today) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }.filter { it.dayOfWeek in days }.toList()
+    private fun readingDates(
+        today: LocalDate,
+        endDate: LocalDate,
+        isReadingDay: (LocalDate) -> Boolean,
+    ): List<LocalDate> {
+        if (endDate.isBefore(today)) return emptyList()
+        return generateSequence(today) { it.plusDays(1) }
+            .takeWhile { !it.isAfter(endDate) }
+            .filter(isReadingDay)
+            .toList()
     }
 
-    private fun readingDatesForCount(today: LocalDate, days: Set<DayOfWeek>, count: Int): List<LocalDate> {
+    private fun readingDatesForCount(
+        today: LocalDate,
+        isReadingDay: (LocalDate) -> Boolean,
+        count: Int,
+    ): List<LocalDate> {
         require(count > 0)
         val result = ArrayList<LocalDate>(count)
         var date = today
         while (result.size < count) {
-            if (date.dayOfWeek in days) result += date
+            if (isReadingDay(date)) result += date
             date = date.plusDays(1)
         }
         return result
     }
 
-    private fun dateAfterReadingSlots(today: LocalDate, days: Set<DayOfWeek>, slots: Int): LocalDate =
-        readingDatesForCount(today, days, slots).last()
+    private fun dateAfterReadingSlots(
+        today: LocalDate,
+        isReadingDay: (LocalDate) -> Boolean,
+        slots: Int,
+    ): LocalDate = readingDatesForCount(today, isReadingDay, slots).last()
 
     private fun ceilDiv(value: Long, divisor: Long): Long = ((value - 1L) / divisor) + 1L
 }
