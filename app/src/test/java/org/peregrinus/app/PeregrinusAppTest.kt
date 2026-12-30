@@ -76,6 +76,9 @@ class PeregrinusAppTest {
             "Nenhum dataset de leitura carregado",
             substring = true,
         ).assertExists()
+        composeRule.onNodeWithText("Backup local (JSON)").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Exportar backup").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Importar backup").performScrollTo().assertExists()
     }
 
     @Test

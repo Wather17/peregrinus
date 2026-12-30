@@ -28,9 +28,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.peregrinus.app.data.ThemeMode
 import org.peregrinus.app.data.UserPreferences
+import org.peregrinus.app.data.export.BackupActionsSection
 import org.peregrinus.app.feature.plan.PlanConfigScreen
 import org.peregrinus.app.feature.plan.PlanConfigStateHolder
 import org.peregrinus.app.feature.plan.PlanFormState
@@ -224,6 +226,29 @@ private fun PlanRoute(
                     formState = holder.state
                 }
             }
+        },
+        trailingContent = {
+            BackupActionsSection(
+                backupRepository = container.localBackupRepository,
+                onImportCompleted = { summary ->
+                    if (summary.planUpdated) {
+                        appScope.launch {
+                            try {
+                                val latestPlan = PlanRepositoryBridge.observePlanConfigurations(repository).first()
+                                holder.onExternalPlanImported(
+                                    savedConfig = latestPlan,
+                                    corpusLoaded = holder.state.corpusLoaded,
+                                )
+                                formState = holder.state
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Existing observePlanConfigurations collector surfaces storage errors.
+                            }
+                        }
+                    }
+                },
+            )
         },
     )
 }
