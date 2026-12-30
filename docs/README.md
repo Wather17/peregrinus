@@ -6,3 +6,4 @@ Use este índice para ligar guias de uso, decisões e casos de borda do projeto.
 - [Persistência local](persistence.md): schema Room v1, normalização, desfazer, migrações e DataStore.
 - [Gerador local de contagens por versículo](corpus-generator.md): contrato, manifesto de limites, uso offline e fixture exclusivamente sintética.
 - [Configuração do plano e escala 12×36](plan-schedule.md): recorrência semanal e cíclica 12×36, integração com `AdaptivePlanner`, persistência Room/DataStore e navegação da aba Plano.
+- [Progresso por livro, histórico e estimativa](progress.md): ponderação por palavras, estados parciais, verificação fail-closed até `#3` e rota integrada em `MainActivity`.
