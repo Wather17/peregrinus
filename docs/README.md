@@ -9,3 +9,4 @@ Use este índice para ligar guias de uso, decisões e casos de borda do projeto.
 - [Progresso por livro, histórico e estimativa](progress.md): ponderação por palavras, estados parciais, verificação fail-closed até `#3` e rota integrada em `MainActivity`.
 - [Tela Hoje (recomendação e registro)](today.md): múltiplos trechos por data, início futuro, fuso local do dispositivo, registro manual/retroativo, desfazer e integração fail-closed em `MainActivity`.
 - [Backup local (exportação e importação JSON v1)](backup.md): schema estrito, fingerprint SHA-256 sem texto/contagens, ordem de inserção para `undoLastEvent`, SAF com teto de `2 MiB` e integração na aba Plano.
+- [Testes da jornada MVP e limites do runner](testing.md): matriz executados vs preparados, jornada offline com backup/rollback, limites de Robolectric vs `adb` e uso exclusivo de fixtures sintéticas.

@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.Density
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +42,13 @@ import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.ThemeMode
 import org.peregrinus.app.data.UserPreferencesStore
+import org.peregrinus.app.data.export.BackupActionsContent
+import org.peregrinus.app.data.export.BackupActionsStateHolder
+import org.peregrinus.app.data.export.BackupErrorCode
+import org.peregrinus.app.data.export.BackupResult
+import org.peregrinus.app.data.export.BackupStreamIo
+import org.peregrinus.app.data.export.BackupUiState
+import org.peregrinus.app.data.export.LocalBackupRepository
 import org.peregrinus.app.feature.plan.PlanConfigScreen
 import org.peregrinus.app.feature.plan.PlanConfigStateHolder
 import org.peregrinus.app.feature.plan.PlanConfiguration
@@ -66,11 +76,12 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * Integrated offline MVP journey and verifiable accessibility checks using real routes,
- * Room SQLite database files, DataStore files, and synthetic test-only fixtures.
+ * Room SQLite database files, DataStore files, LocalBackupRepository, BackupStreamIo,
+ * and synthetic test-only fixtures.
  *
  * Production ALWAYS defaults to [org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier]
  * until issue #3 integrates authorized ARA provenance verification.
- * Backup export/import E2E is intentionally deferred until PR #22 (#9) merges into main.
+ * Does NOT claim real device validation, TalkBack audio, or native Android SAF picker UI.
  */
 @RunWith(RobolectricTestRunner::class)
 class MvpJourneyTest {
@@ -120,6 +131,9 @@ class MvpJourneyTest {
 
         composeRule.onNodeWithText("Plano").performClick()
         composeRule.onNodeWithText("Nenhum dataset de leitura carregado", substring = true).assertExists()
+        composeRule.onNodeWithText("Backup local (JSON)").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Exportar backup").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Importar backup").performScrollTo().assertExists()
 
         // Verify Plan bridge itself also fails closed when 66 synthetic books exist without verification.
         val context = RuntimeEnvironment.getApplication()
@@ -475,6 +489,15 @@ class MvpJourneyTest {
                                 themeMode = PlanThemeOption.DARK,
                                 showEstimatedTime = true,
                             ),
+                            trailingContent = {
+                                BackupActionsContent(
+                                    state = BackupUiState(feedbackMessage = "Backup exportado com sucesso."),
+                                    onExportClick = {},
+                                    onImportClick = {},
+                                    onConfirmPendingImport = {},
+                                    onCancelPendingImport = {},
+                                )
+                            },
                         )
                     }
                 }
@@ -493,11 +516,201 @@ class MvpJourneyTest {
         composeRule.onNodeWithContentDescription("synthetic_a capítulo 1: Parcial, 50 de 150 palavras").assertExists()
         composeRule.onNodeWithContentDescription("2024-03-03 (Retroativo): synthetic_a 1:2, 50 palavras").assertExists()
 
-        // Plan under dark theme + 1.5x font scale.
+        // Plan + Backup under dark theme + 1.5x font scale.
         selectedTab.value = 2
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Escuro selecionado").performScrollTo().assertExists()
         composeRule.onNodeWithContentDescription("Mostrar tempo estimado ativado").performScrollTo().assertExists()
         composeRule.onNodeWithText("Salvar plano").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Exportar backup").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Importar backup").performScrollTo().assertExists()
+        composeRule.onNodeWithText("Backup exportado com sucesso.").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun backupExportImportRoundTripAfterReopenPreservesPlanProgressUndoAndRollsBackOnError() {
+        val context = RuntimeEnvironment.getApplication()
+        val sourceDbFile = File.createTempFile("peregrinus_journey_bk_src", ".db")
+        val targetDbFile = File.createTempFile("peregrinus_journey_bk_dst", ".db")
+        val backupFile = File.createTempFile("peregrinus_journey_bk", ".json")
+        sourceDbFile.delete()
+        targetDbFile.delete()
+
+        val anchorDay = LocalDate.of(2024, 3, 4).toEpochDay()
+        val expectedPlan = PlanConfiguration(
+            startEpochDay = anchorDay,
+            endEpochDay = LocalDate.of(2024, 12, 31).toEpochDay(),
+            schedule = ReadingSchedule.shift12x36(anchorDay, readOnShiftDay = true),
+            wordsPerMinute = 220,
+            dailyWordLimit = 2500L,
+            marginFraction = 0.1,
+        )
+        val preExistingPlan = PlanConfiguration(
+            startEpochDay = LocalDate.of(2024, 1, 1).toEpochDay(),
+            endEpochDay = LocalDate.of(2024, 6, 30).toEpochDay(),
+            schedule = ReadingSchedule.Weekly(ReadingSchedule.Weekly.ALL_DAYS_MASK),
+            wordsPerMinute = 180,
+            dailyWordLimit = 1000L,
+            marginFraction = 0.0,
+        )
+        val activeScreen = mutableStateOf<JourneyScreen>(JourneyScreen.Unmounted)
+        composeRule.setContent {
+            when (val screen = activeScreen.value) {
+                JourneyScreen.Unmounted -> Unit
+                is JourneyScreen.Today -> TodayRoute(
+                    repository = screen.repo,
+                    preferencesStore = screen.prefs,
+                    todayEpochDay = { anchorDay },
+                    completenessVerifier = syntheticVerifier,
+                )
+                is JourneyScreen.Progress -> ProgressRoute(
+                    repository = screen.repo,
+                    todayEpochDay = { anchorDay },
+                    completenessVerifier = syntheticVerifier,
+                )
+            }
+        }
+
+        try {
+            // 1. Create source DB on disk with 12x36 plan, recent event FIRST, and retroactive event LAST.
+            val sourceDb = openFileBackedDb(context, sourceDbFile)
+            try {
+                val sourceRepo = ReadingRepository(sourceDb)
+                val sourceBackup = LocalBackupRepository(sourceDb)
+                runBlocking {
+                    sourceRepo.replaceCorpus(syntheticMultiBookCorpus())
+                    sourceRepo.savePlan(expectedPlan.toEntity(updatedAtEpochMillis = 1_000L))
+                    sourceRepo.recordReading(0, 0, readEpochDay = anchorDay, recordedAtEpochMillis = 2_000L)
+                    sourceRepo.recordReading(1, 1, readEpochDay = anchorDay - 1L, recordedAtEpochMillis = 1_500L)
+
+                    // Default verifier MUST fail closed without producing JSON.
+                    val unverifiedExport = sourceBackup.exportBackup() as BackupResult.Failure
+                    assertEquals(BackupErrorCode.CORPUS_UNVERIFIED, unverifiedExport.code)
+
+                    val exported = (sourceBackup.exportBackup(completenessVerifier = syntheticVerifier) as BackupResult.Success).value
+                    val written = FileOutputStream(backupFile).use { stream ->
+                        BackupStreamIo.writeUtf8(stream, exported)
+                    }
+                    assertTrue(written is BackupResult.Success)
+                }
+            } finally {
+                sourceDb.close()
+            }
+
+            // 2. Read bounded UTF-8 file and import into a second file-backed DB with pre-existing data.
+            val rawJson = (FileInputStream(backupFile).use { stream ->
+                BackupStreamIo.readUtf8Bounded(stream)
+            } as BackupResult.Success).value
+
+            val targetDb1 = openFileBackedDb(context, targetDbFile)
+            try {
+                val targetRepo = ReadingRepository(targetDb1)
+                val targetBackup = LocalBackupRepository(targetDb1)
+                val holder = BackupActionsStateHolder()
+                runBlocking {
+                    targetRepo.replaceCorpus(syntheticMultiBookCorpus())
+                    targetRepo.savePlan(preExistingPlan.toEntity(updatedAtEpochMillis = 500L))
+                    targetRepo.recordReading(3, 3, readEpochDay = anchorDay, recordedAtEpochMillis = 600L)
+
+                    // Unverified import MUST fail closed and leave target DB untouched.
+                    val unverifiedImport = targetBackup.importBackup(
+                        rawJson = rawJson,
+                        confirmOverwriteExisting = true,
+                    ) as BackupResult.Failure
+                    assertEquals(BackupErrorCode.CORPUS_UNVERIFIED, unverifiedImport.code)
+                    assertEquals(preExistingPlan, PlanRepositoryBridge.observePlanConfigurations(targetRepo).first())
+                    assertEquals(listOf(CompletedRangeEntity(3, 3)), targetRepo.getCompletedRanges())
+
+                    // Without confirmation, import MUST stop and hold the exact payload.
+                    assertTrue(holder.beginImport())
+                    val needsConfirm = targetBackup.importBackup(
+                        rawJson = rawJson,
+                        confirmOverwriteExisting = false,
+                        completenessVerifier = syntheticVerifier,
+                    ) as BackupResult.Failure
+                    assertEquals(BackupErrorCode.OVERWRITE_CONFIRMATION_REQUIRED, needsConfirm.code)
+                    holder.onImportAttemptResult(rawJson, needsConfirm)
+                    assertNotNull(holder.state.pendingImport)
+                    assertEquals(preExistingPlan, PlanRepositoryBridge.observePlanConfigurations(targetRepo).first())
+                    assertEquals(listOf(CompletedRangeEntity(3, 3)), targetRepo.getCompletedRanges())
+
+                    val confirmedJson = holder.beginConfirmedImport()
+                    assertEquals(rawJson, confirmedJson)
+                    val imported = targetBackup.importBackup(
+                        rawJson = confirmedJson!!,
+                        confirmOverwriteExisting = true,
+                        completenessVerifier = syntheticVerifier,
+                    ) as BackupResult.Success
+                    holder.onImportAttemptResult(confirmedJson, imported)
+                    assertFalse(holder.state.isError)
+                    assertEquals(2, imported.value.importedEvents)
+                }
+            } finally {
+                targetDb1.close()
+            }
+
+            // 3. Reopen target DB from disk: verify plan, weighted progress, undoLastEvent order, and rollback.
+            val targetDb2 = openFileBackedDb(context, targetDbFile)
+            try {
+                val targetRepo = ReadingRepository(targetDb2)
+                val targetBackup = LocalBackupRepository(targetDb2)
+                assertEquals(expectedPlan, runBlocking { PlanRepositoryBridge.observePlanConfigurations(targetRepo).first() })
+                assertEquals(listOf(CompletedRangeEntity(0, 1)), runBlocking { targetRepo.getCompletedRanges() })
+
+                activeScreen.value = JourneyScreen.Progress(targetRepo)
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    composeRule.onAllNodesWithText("30.0% concluído")
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                composeRule.onNodeWithText("150 de 500 palavras").assertExists()
+                composeRule.onNodeWithText("Cap. 1: Lido (150/150 palavras)").assertExists()
+
+                // undoLastEvent (id DESC) MUST undo the retroactive event inserted LAST (ordinal 1, 50 words).
+                assertTrue(runBlocking { targetRepo.undoLastEvent() })
+                assertEquals(listOf(CompletedRangeEntity(0, 0)), runBlocking { targetRepo.getCompletedRanges() })
+
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    composeRule.onAllNodesWithText("20.0% concluído")
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                composeRule.onNodeWithText("100 de 500 palavras").assertExists()
+                composeRule.onNodeWithText("Cap. 1: Parcial (100/150 palavras)").assertExists()
+
+                activeScreen.value = JourneyScreen.Unmounted
+                composeRule.waitForIdle()
+
+                // Trigger mid-transaction SQLite failure and confirm full rollback preserves post-undo state.
+                targetDb2.openHelper.writableDatabase.execSQL(
+                    """
+                    CREATE TRIGGER fail_journey_completed_ranges_insert
+                    BEFORE INSERT ON completed_ranges
+                    BEGIN
+                        SELECT RAISE(ABORT, 'simulated rollback failure');
+                    END
+                    """.trimIndent(),
+                )
+                val failed = runBlocking {
+                    targetBackup.importBackup(
+                        rawJson = rawJson,
+                        confirmOverwriteExisting = true,
+                        completenessVerifier = syntheticVerifier,
+                    ) as BackupResult.Failure
+                }
+                assertEquals(BackupErrorCode.STORAGE_ERROR, failed.code)
+                assertEquals(expectedPlan, runBlocking { PlanRepositoryBridge.observePlanConfigurations(targetRepo).first() })
+                assertEquals(listOf(CompletedRangeEntity(0, 0)), runBlocking { targetRepo.getCompletedRanges() })
+                val eventsAfterRollback = runBlocking { targetRepo.observeReadingEvents().first() }
+                assertEquals(2, eventsAfterRollback.size)
+                assertEquals(1, eventsAfterRollback.count { it.reverted })
+            } finally {
+                targetDb2.close()
+            }
+        } finally {
+            sourceDbFile.delete()
+            targetDbFile.delete()
+            backupFile.delete()
+        }
     }
 }
