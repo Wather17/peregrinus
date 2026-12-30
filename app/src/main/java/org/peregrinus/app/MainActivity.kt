@@ -4,8 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -25,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
@@ -43,6 +40,9 @@ import org.peregrinus.app.feature.progress.CorpusAvailability
 import org.peregrinus.app.feature.progress.ProgressRoute
 import org.peregrinus.app.feature.progress.ProgressScreen
 import org.peregrinus.app.feature.progress.ProgressSnapshot
+import org.peregrinus.app.feature.today.TodayLogic
+import org.peregrinus.app.feature.today.TodayRoute
+import org.peregrinus.app.feature.today.TodayScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +77,12 @@ fun PeregrinusApp(container: PeregrinusContainer) {
     // when the app composition itself leaves, not when PlanRoute is temporarily removed.
     val appScope = rememberCoroutineScope()
     PeregrinusScaffold(
+        todayContent = {
+            TodayRoute(
+                repository = container.readingRepository,
+                preferencesStore = container.userPreferencesStore,
+            )
+        },
         progressContent = { ProgressRoute(repository = container.readingRepository) },
         planContent = { PlanRoute(container = container, appScope = appScope) },
     )
@@ -84,6 +90,7 @@ fun PeregrinusApp(container: PeregrinusContainer) {
 
 @Composable
 private fun PeregrinusScaffold(
+    todayContent: @Composable () -> Unit,
     progressContent: @Composable () -> Unit,
     planContent: @Composable () -> Unit,
 ) {
@@ -110,19 +117,7 @@ private fun PeregrinusScaffold(
             color = MaterialTheme.colorScheme.background,
         ) {
             when (selectedDestination) {
-                // Preserved untouched for issue #7 (Today).
-                Destination.Today -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = "${selectedDestination.label} selecionado",
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
-                    }
-                }
+                Destination.Today -> todayContent()
                 Destination.Progress -> progressContent()
                 Destination.Plan -> planContent()
             }
@@ -252,6 +247,15 @@ private fun PeregrinusTheme(
 private fun PeregrinusAppPreview() {
     PeregrinusTheme {
         PeregrinusScaffold(
+            todayContent = {
+                TodayScreen(
+                    state = TodayLogic.buildNoCorpusState(todayEpochDay = 0L),
+                    onToggleSegment = {},
+                    onManualDraftChange = {},
+                    onSubmitManualReading = {},
+                    onUndoEvent = {},
+                )
+            },
             progressContent = {
                 ProgressScreen(
                     snapshot = ProgressSnapshot.Unavailable(

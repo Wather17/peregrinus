@@ -22,6 +22,7 @@ import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.UserPreferencesStore
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -56,7 +57,11 @@ class PlanPersistenceIntegrationTest {
         assertFalse(PlanRepositoryBridge.hasLoadedCorpus(repository))
 
         repository.replaceCorpus(syntheticCorpus())
-        assertTrue(PlanRepositoryBridge.hasLoadedCorpus(repository))
+        // Default verifier stays fail-closed even when rows exist until issue #3.
+        assertFalse(PlanRepositoryBridge.hasLoadedCorpus(repository))
+        // Explicit test-only verifier confirms synthetic corpus availability.
+        val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
+        assertTrue(PlanRepositoryBridge.hasLoadedCorpus(repository, syntheticVerifier))
         repository.recordReading(0, 0, readEpochDay = 19_786L, recordedAtEpochMillis = 1_000L)
 
         val weekly = PlanConfiguration(
