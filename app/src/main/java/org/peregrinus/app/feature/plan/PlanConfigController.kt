@@ -26,6 +26,10 @@ class PlanConfigStateHolder(
         private set
 
     private var hasUnsavedDraftChanges: Boolean = false
+    private var draftRevision: Long = 0
+
+    /** Revision of the draft captured by the next save operation. */
+    fun currentDraftRevision(): Long = draftRevision
 
     fun onHydrateFromStorage(savedConfig: PlanConfiguration?, corpusLoaded: Boolean) {
         state = if (savedConfig != null && !hasUnsavedDraftChanges) {
@@ -81,8 +85,10 @@ class PlanConfigStateHolder(
         }
     }
 
-    fun onSaveSucceeded(savedConfig: PlanConfiguration) {
-        hasUnsavedDraftChanges = false
+    fun onSaveSucceeded(savedConfig: PlanConfiguration, submittedRevision: Long = draftRevision) {
+        // An older asynchronous save may finish after the user has started editing again.
+        // Keep that newer draft protected from the repository Flow's saved-value emission.
+        if (submittedRevision == draftRevision) hasUnsavedDraftChanges = false
         state = state.copy(
             savedConfig = savedConfig,
             errors = emptyMap(),
@@ -98,6 +104,7 @@ class PlanConfigStateHolder(
     }
 
     private fun edit(transform: (PlanFormState) -> PlanFormState) {
+        draftRevision += 1
         hasUnsavedDraftChanges = true
         state = transform(state)
     }

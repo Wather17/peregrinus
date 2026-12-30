@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.peregrinus.app.data.ThemeMode
 import org.peregrinus.app.data.UserPreferences
@@ -68,8 +69,11 @@ fun PeregrinusApp() {
 
 @Composable
 fun PeregrinusApp(container: PeregrinusContainer) {
+    // Keep persistence work alive while the user switches tabs; it is cancelled only
+    // when the app composition itself leaves, not when PlanRoute is temporarily removed.
+    val appScope = rememberCoroutineScope()
     PeregrinusScaffold(
-        planContent = { PlanRoute(container = container) },
+        planContent = { PlanRoute(container = container, appScope = appScope) },
     )
 }
 
@@ -122,7 +126,10 @@ private fun PeregrinusScaffold(
 }
 
 @Composable
-private fun PlanRoute(container: PeregrinusContainer) {
+private fun PlanRoute(
+    container: PeregrinusContainer,
+    appScope: CoroutineScope,
+) {
     val repository = container.readingRepository
     val preferencesStore = container.userPreferencesStore
     val holder = remember(repository) { PlanConfigStateHolder() }
@@ -130,7 +137,7 @@ private fun PlanRoute(container: PeregrinusContainer) {
     val preferences by remember(preferencesStore) {
         PlanRepositoryBridge.observePreferences(preferencesStore)
     }.collectAsState(initial = PlanPreferencesUiState())
-    val scope = rememberCoroutineScope()
+    var isSaving by remember(repository) { mutableStateOf(false) }
 
     LaunchedEffect(repository) {
         val corpusLoaded = try {
@@ -168,29 +175,34 @@ private fun PlanRoute(container: PeregrinusContainer) {
         onDailyWordLimitChange = { holder.updateDailyWordLimit(it); formState = holder.state },
         onMarginPercentChange = { holder.updateMarginPercent(it); formState = holder.state },
         onSaveClick = {
+            if (isSaving) return@PlanConfigScreen
             val validated = holder.prepareSave()
             formState = holder.state
             if (validated != null) {
-                scope.launch {
+                val submittedRevision = holder.currentDraftRevision()
+                isSaving = true
+                appScope.launch {
                     try {
                         PlanRepositoryBridge.savePlan(
                             repository = repository,
                             config = validated,
                             updatedAtEpochMillis = System.currentTimeMillis(),
                         )
-                        holder.onSaveSucceeded(validated)
+                        holder.onSaveSucceeded(validated, submittedRevision)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
                         holder.onSaveFailed(error.message ?: "erro ao salvar no armazenamento local")
                     }
+                    isSaving = false
                     formState = holder.state
                 }
             }
         },
         preferences = preferences,
+        isSaving = isSaving,
         onThemeModeChange = { option ->
-            scope.launch {
+            appScope.launch {
                 try {
                     PlanRepositoryBridge.setThemeMode(preferencesStore, option)
                 } catch (cancelled: CancellationException) {
@@ -202,7 +214,7 @@ private fun PlanRoute(container: PeregrinusContainer) {
             }
         },
         onShowEstimatedTimeChange = { show ->
-            scope.launch {
+            appScope.launch {
                 try {
                     PlanRepositoryBridge.setShowEstimatedTime(preferencesStore, show)
                 } catch (cancelled: CancellationException) {

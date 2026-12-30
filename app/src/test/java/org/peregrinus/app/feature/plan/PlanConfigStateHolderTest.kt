@@ -89,4 +89,28 @@ class PlanConfigStateHolderTest {
         assertEquals(IsoEpochDate.parseOrNull("2024-03-04"), config.cycleAnchorEpochDay)
         assertEquals(0, config.readingDaysMask)
     }
+
+    @Test
+    fun completionOfOlderSaveDoesNotClearOrOverwriteNewerDraft() {
+        val holder = PlanConfigStateHolder()
+        val original = PlanConfiguration(
+            startEpochDay = IsoEpochDate.parseOrNull("2024-01-01")!!,
+            endEpochDay = IsoEpochDate.parseOrNull("2024-06-30")!!,
+            schedule = ReadingSchedule.Weekly(ReadingSchedule.Weekly.ALL_DAYS_MASK),
+            wordsPerMinute = 200,
+            dailyWordLimit = 3000L,
+            marginFraction = 0.0,
+        )
+        holder.onHydrateFromStorage(original, corpusLoaded = false)
+        holder.updateEndDate("2024-12-31")
+        val submitted = holder.prepareSave()!!
+        val submittedRevision = holder.currentDraftRevision()
+
+        holder.updateEndDate("2025-01-31")
+        holder.onSaveSucceeded(submitted, submittedRevision)
+        holder.onHydrateFromStorage(submitted, corpusLoaded = false)
+
+        assertEquals("2025-01-31", holder.state.endDateText)
+        assertEquals(submitted, holder.state.savedConfig)
+    }
 }

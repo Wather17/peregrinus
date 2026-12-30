@@ -56,6 +56,7 @@ fun PlanConfigScreen(
     onMarginPercentChange: (String) -> Unit,
     onSaveClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSaving: Boolean = false,
     preferences: PlanPreferencesUiState = PlanPreferencesUiState(),
     onThemeModeChange: (PlanThemeOption) -> Unit = {},
     onShowEstimatedTimeChange: (Boolean) -> Unit = {},
@@ -235,6 +236,7 @@ fun PlanConfigScreen(
 
         Button(
             onClick = onSaveClick,
+            enabled = !isSaving,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Salvar plano")
