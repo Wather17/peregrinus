@@ -36,20 +36,27 @@ Exemplo com âncora `2024-03-04`:
 - Entradas inválidas (data malformada, `2023-02-29`, fim < início, zero dias selecionados, padrão cíclico inválido, velocidade/limite ≤ 0, margem fora de `0..90%` ou não finita) geram mensagens por campo e **nunca apagam `savedConfig`**.
 - `corpusLoaded` inicia como `false`: a tela exibe aviso honesto de que não há dataset carregado (nenhum corpus simulado nem alegação ARA).
 
-## Alinhamento e plano de integração após #16 (#4) e #17 (#5)
+## Integração com `AdaptivePlanner` (concluída após PR #16)
 
-Os campos de `PlanConfiguration` correspondem diretamente aos de `ReadingPlanEntity` (PR #17):
+`AdaptivePlanner` agora expõe uma sobrecarga compatível `plan(..., schedule: ReadingSchedule, ...)` (mantendo intacta a assinatura existente `readingDays: Set<DayOfWeek>`):
+
+- Semanal (`ReadingSchedule.Weekly`) produz o mesmo resultado da sobrecarga `Set<DayOfWeek>`.
+- Cíclico (`ReadingSchedule.Cyclic` e `ReadingSchedule.shift12x36`) usa exatamente `schedule.isReadingDay(date.toEpochDay())` em **agendamento ativo, dias de folga, prazo vencido (`DEADLINE_PASSED`), `NO_READING_DAYS` e sugestão de prazo viável (`suggestedEndDate`)**, sem aproximação semanal e preservando simetria antes e depois da data-âncora.
+- `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.5`) já está habilitado em `main` (`6325b26`). `IsoEpochDate` é preservado por compatibilidade e possui teste direto de paridade com `java.time.LocalDate`.
+
+## Alinhamento e pendências após PR #17 (#5)
+
+Os campos de `PlanConfiguration` correspondem diretamente aos de `ReadingPlanEntity` (PR #17, ainda não integrado em `main`):
 
 - `startEpochDay`, `endEpochDay`, `scheduleMode`, `readingDaysMask`, `cyclePattern`, `cycleAnchorEpochDay`, `wordsPerMinute`, `dailyWordLimit`, `marginFraction`.
 
-Pendente para fechar #6 após merge de #16 e #17:
+Pendente para fechar #6 após merge do PR #17 (#5):
 
 1. Ligar `PlanConfigScreen` a um `ViewModel` conectado a `ReadingRepository.observePlan()` / `savePlan()` (sem tocar `completed_ranges` ou `reading_events`).
-2. Adaptar `ReadingSchedule` ao motor `AdaptivePlanner` (hoje aceita `Set<DayOfWeek>`; precisará aceitar predicado/calendário `ReadingSchedule` ou sobrecarga de datas para `CYCLIC`).
-3. Integrar `PlanConfigScreen` na navegação de `MainActivity.kt` e adicionar testes Compose/Robolectric (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`).
-4. Adicionar link para `docs/plan-schedule.md` em `docs/README.md` (evitado agora para zero conflito com PR #17).
+2. Integrar `PlanConfigScreen` na navegação de `MainActivity.kt` e adicionar testes Compose/Robolectric (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`).
+3. Adicionar link para `docs/plan-schedule.md` em `docs/README.md` (mantido fora agora para evitar conflito com PR #17).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/plan/ReadingScheduleTest.kt` executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados (zero rede/Gradle).
+- Testes puros Kotlin/JUnit em `ReadingScheduleTest.kt` e `AdaptivePlannerScheduleTest.kt` (além de `AdaptivePlannerTest.kt`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados (zero rede/Gradle).
 - `PlanConfigScreen.kt` (Compose Material 3), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central para KSP `2.2.21-2.0.4`).
