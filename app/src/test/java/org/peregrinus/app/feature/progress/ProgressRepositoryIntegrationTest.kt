@@ -25,6 +25,9 @@ class ProgressRepositoryIntegrationTest {
     private val millisPerDay = 86_400_000L
     private val today = 19_792L // 2024-03-10
 
+    // Test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+    private val syntheticTestVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
+
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
@@ -47,7 +50,7 @@ class ProgressRepositoryIntegrationTest {
     )
 
     private fun sixtySixBookSyntheticCorpus(): List<CorpusVerseEntity> =
-        (1..ProgressRepositoryBridge.CANONICAL_BOOK_COUNT).map { order ->
+        (1..66).map { order ->
             CorpusVerseEntity(
                 ordinal = order - 1,
                 bookId = "synthetic_$order",
@@ -70,7 +73,7 @@ class ProgressRepositoryIntegrationTest {
     }
 
     @Test
-    fun partialCorpusWithDefaultCanonicalCheckReportsIncompleteWithoutFakePercentage() = runBlocking {
+    fun partialCorpusWithDefaultVerifierReportsIncompleteWithoutFakePercentage() = runBlocking {
         repository.replaceCorpus(twoBookSyntheticCorpus())
         repository.recordReading(0, 1, readEpochDay = today, recordedAtEpochMillis = today * millisPerDay)
 
@@ -84,13 +87,31 @@ class ProgressRepositoryIntegrationTest {
     }
 
     @Test
-    fun fullSixtySixBookSyntheticCorpusPassesDefaultCanonicalCheck() = runBlocking {
+    fun sixtySixBookSyntheticCorpusWithoutVerificationReportsIncompleteByDefault() = runBlocking {
+        // Regression: 66 book IDs (1 verse each) without authorized provenance verification MUST NOT count as complete.
         repository.replaceCorpus(sixtySixBookSyntheticCorpus())
         repository.recordReading(0, 32, readEpochDay = today, recordedAtEpochMillis = today * millisPerDay)
 
         val snapshot = ProgressRepositoryBridge.observeProgress(
             repository = repository,
             todayEpochDay = { today },
+        ).first()
+
+        assertTrue(snapshot is ProgressSnapshot.Unavailable)
+        val unavailable = snapshot as ProgressSnapshot.Unavailable
+        assertEquals(CorpusAvailability.INCOMPLETE, unavailable.availability)
+        assertTrue(unavailable.reason.contains("#3"))
+    }
+
+    @Test
+    fun explicitTestVerifierAllowsSixtySixBookSyntheticFixtureCalculation() = runBlocking {
+        repository.replaceCorpus(sixtySixBookSyntheticCorpus())
+        repository.recordReading(0, 32, readEpochDay = today, recordedAtEpochMillis = today * millisPerDay)
+
+        val snapshot = ProgressRepositoryBridge.observeProgress(
+            repository = repository,
+            todayEpochDay = { today },
+            completenessVerifier = syntheticTestVerifier,
         ).first() as ProgressSnapshot.Ready
 
         assertEquals(330L, snapshot.totalReadWords)
@@ -115,7 +136,7 @@ class ProgressRepositoryIntegrationTest {
         val beforeUndo = ProgressRepositoryBridge.observeProgress(
             repository = repository,
             todayEpochDay = { today },
-            corpusCompletenessCheck = { it.isNotEmpty() },
+            completenessVerifier = syntheticTestVerifier,
         ).first() as ProgressSnapshot.Ready
 
         assertEquals(30L, beforeUndo.totalReadWords)
@@ -131,7 +152,7 @@ class ProgressRepositoryIntegrationTest {
         val afterUndo = ProgressRepositoryBridge.observeProgress(
             repository = repository,
             todayEpochDay = { today },
-            corpusCompletenessCheck = { it.isNotEmpty() },
+            completenessVerifier = syntheticTestVerifier,
         ).first() as ProgressSnapshot.Ready
 
         assertEquals(10L, afterUndo.totalReadWords)
@@ -149,7 +170,7 @@ class ProgressRepositoryIntegrationTest {
         val snapshot = ProgressRepositoryBridge.observeProgress(
             repository = repository,
             todayEpochDay = { today },
-            corpusCompletenessCheck = { it.isNotEmpty() },
+            completenessVerifier = syntheticTestVerifier,
         ).first()
 
         assertTrue(snapshot is ProgressSnapshot.Unavailable)

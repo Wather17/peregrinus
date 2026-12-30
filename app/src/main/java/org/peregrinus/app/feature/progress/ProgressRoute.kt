@@ -9,20 +9,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
-import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.ReadingRepository
 
 /**
  * Reusable Compose route for Tela Progresso (#8).
  * Accepts the shared [ReadingRepository] directly so MainActivity can plug in
  * PeregrinusContainer.readingRepository after PR #19 (#6) merges, without touching navigation here.
+ *
+ * Defaults to [UnverifiedCorpusCompletenessVerifier] until issue #3 provides real
+ * authorized ARA manifest/provenance verification.
  */
 @Composable
 fun ProgressRoute(
     repository: ReadingRepository,
     modifier: Modifier = Modifier,
     todayEpochDay: () -> Long = { LocalDate.now().toEpochDay() },
-    corpusCompletenessCheck: (List<CorpusVerseEntity>) -> Boolean = ProgressRepositoryBridge::isCompleteCanonicalCorpus,
+    completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     paceWindowDays: Int = ProgressCalculator.DEFAULT_PACE_WINDOW_DAYS,
     minimumActiveDays: Int = ProgressCalculator.DEFAULT_MINIMUM_ACTIVE_DAYS,
 ) {
@@ -35,12 +37,12 @@ fun ProgressRoute(
         )
     }
 
-    LaunchedEffect(repository, corpusCompletenessCheck, paceWindowDays, minimumActiveDays) {
+    LaunchedEffect(repository, completenessVerifier, paceWindowDays, minimumActiveDays) {
         try {
             ProgressRepositoryBridge.observeProgress(
                 repository = repository,
                 todayEpochDay = todayEpochDay,
-                corpusCompletenessCheck = corpusCompletenessCheck,
+                completenessVerifier = completenessVerifier,
                 paceWindowDays = paceWindowDays,
                 minimumActiveDays = minimumActiveDays,
             ).collect { updated ->

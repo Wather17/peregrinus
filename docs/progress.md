@@ -37,14 +37,17 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 - `ProgressRepositoryBridge`:
   - Converte `CorpusVerseEntity` e `ReadingEventEntity` para os DTOs puros de `ProgressCalculator` (zero mudança de schema Room).
   - `observeProgress(repository, todayEpochDay, ...)` recalcula o `ProgressSnapshot` reativamente a cada emissão de `observeReadingEvents()`, recarregando `getCorpusVerses()` e preservando `CancellationException`.
-  - **Verificação conservadora de completude:** `isCompleteCanonicalCorpus` exige os `66` livros canônicos (`bookOrder` `1..66`). Um corpus vazio retorna `Unavailable(MISSING)` e um subconjunto parcial retorna `Unavailable(INCOMPLETE)` sem percentual fictício.
+  - **Contrato explícito de completude/proveniência (`CorpusCompletenessVerifier`):** ter `66` IDs de livros (ex.: 1 linha por livro) **não** prova completude nem autorização ARA. Em produção, `observeProgress` e `ProgressRoute` usam **`UnverifiedCorpusCompletenessVerifier` por padrão** (sempre retorna `false` até a issue `#3` fornecer verificação real com manifesto autorizado). Assim, banco vazio retorna `Unavailable(MISSING)` e qualquer dataset não verificado (inclusive com 66 livros) retorna `Unavailable(INCOMPLETE)` sem percentual nem estimativa.
+  - Verificadores/fakes que retornam `true` são permitidos **exclusivamente em testes sintéticos** via injeção explícita (`completenessVerifier`).
+  - Reusável pelas telas **Hoje** (`#7`) e **Plano** (`#6`) após merge.
   - Falhas de leitura/banco são convertidas em `Unavailable(INCOMPLETE)` honesto.
-- `ProgressRoute(repository = ...)`: rota Compose reutilizável que recebe `ReadingRepository` por parâmetro (pronta para `PeregrinusContainer.readingRepository` após merge do PR #19) e usa `LocalDate.now().toEpochDay()` por padrão.
+- `ProgressRoute(repository = ...)`: rota Compose reutilizável que recebe `ReadingRepository` por parâmetro (pronta para `PeregrinusContainer.readingRepository` após merge do PR #19), usa `LocalDate.now().toEpochDay()` e `UnverifiedCorpusCompletenessVerifier` por padrão.
 
-Pendente após merge do PR #19 (`#6`):
+Pendente após merge do PR #19 (`#6`) e desbloqueio da issue `#3`:
 
 1. Conectar `ProgressRoute(repository = container.readingRepository)` na aba **Progresso** de `MainActivity.kt`.
 2. Linkar `docs/progress.md` em `docs/README.md` (mantido fora agora para evitar conflito com PR #19).
+3. Quando a issue `#3` for resolvida pelo mantenedor com fonte ARA autorizada, implementar o `CorpusCompletenessVerifier` real (conferindo manifesto e proveniência verificados) e injetá-lo no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
