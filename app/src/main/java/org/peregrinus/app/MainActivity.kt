@@ -39,6 +39,10 @@ import org.peregrinus.app.feature.plan.PlanConfigStateHolder
 import org.peregrinus.app.feature.plan.PlanFormState
 import org.peregrinus.app.feature.plan.PlanPreferencesUiState
 import org.peregrinus.app.feature.plan.PlanRepositoryBridge
+import org.peregrinus.app.feature.progress.CorpusAvailability
+import org.peregrinus.app.feature.progress.ProgressRoute
+import org.peregrinus.app.feature.progress.ProgressScreen
+import org.peregrinus.app.feature.progress.ProgressSnapshot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,12 +77,14 @@ fun PeregrinusApp(container: PeregrinusContainer) {
     // when the app composition itself leaves, not when PlanRoute is temporarily removed.
     val appScope = rememberCoroutineScope()
     PeregrinusScaffold(
+        progressContent = { ProgressRoute(repository = container.readingRepository) },
         planContent = { PlanRoute(container = container, appScope = appScope) },
     )
 }
 
 @Composable
 private fun PeregrinusScaffold(
+    progressContent: @Composable () -> Unit,
     planContent: @Composable () -> Unit,
 ) {
     var selectedDestination by rememberSaveable { mutableStateOf(Destination.Today) }
@@ -104,10 +110,8 @@ private fun PeregrinusScaffold(
             color = MaterialTheme.colorScheme.background,
         ) {
             when (selectedDestination) {
-                // Preserved untouched for issues #7 (Today) and #8 (Progress).
-                Destination.Today,
-                Destination.Progress,
-                -> {
+                // Preserved untouched for issue #7 (Today).
+                Destination.Today -> {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -119,6 +123,7 @@ private fun PeregrinusScaffold(
                         )
                     }
                 }
+                Destination.Progress -> progressContent()
                 Destination.Plan -> planContent()
             }
         }
@@ -247,6 +252,14 @@ private fun PeregrinusTheme(
 private fun PeregrinusAppPreview() {
     PeregrinusTheme {
         PeregrinusScaffold(
+            progressContent = {
+                ProgressScreen(
+                    snapshot = ProgressSnapshot.Unavailable(
+                        reason = "Nenhum dataset de leitura carregado.",
+                        availability = CorpusAvailability.MISSING,
+                    ),
+                )
+            },
             planContent = {
                 PlanConfigScreen(
                     state = PlanFormState(),
