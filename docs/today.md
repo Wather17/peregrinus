@@ -34,16 +34,20 @@ Este documento descreve a parte desacoplada da issue #7 (`feature/today`), prepa
   - Combina reativamente `ReadingRepository.observePlan()`, `observeCompletedRanges()`, `observeReadingEvents()` e `UserPreferencesStore.preferences` (`showEstimatedTime`), convertendo `ReadingPlanEntity` via `toPlanConfiguration()` (`#19`).
   - `recordSegment` e `recordManualReading` validam limites, datas futuras proibidas e não duplicam registros (`AlreadyRead` não insere nova linha em `reading_events`).
   - `undoEvent(eventId)` delega a `ReadingRepository.undoEvent(eventId)` e recomputa o plano automaticamente.
-  - **Fail-closed temporário até PR #20:** `DEFAULT_CORPUS_VERIFIED_COMPLETE = { false }` (não referencia `CorpusCompletenessVerifier` porque o PR #20 ainda está em gate Cloud).
-- `TodayRoute(repository, preferencesStore, ...)`: rota Compose reutilizável com proteção contra double-submit, `draftRevision` contra corrida entre digitação e salvamento assíncrono e preservação de `CancellationException`.
+  - **Fail-closed compartilhado (`#20`):** usa `CorpusCompletenessVerifier` com default `UnverifiedCorpusCompletenessVerifier` (`false` até `#3`); tanto `observeTodayState` quanto `recordSegment` e `recordManualReading` bloqueiam leitura/gravação quando o corpus não está verificado.
+- `TodayRoute(repository, preferencesStore, ...)`: rota Compose conectada na aba **Hoje** de `MainActivity.kt` usando o `PeregrinusContainer` único (preservando **Plano** e **Progresso**), com:
+  - resolução da data atual no fuso horário local do dispositivo (`zoneId = ZoneId.systemDefault()`, sem UTC fixo) via `TodayRepositoryBridge.localEpochDay(clockMillis(), zoneId)`;
+  - proteção contra double-submit, `draftRevision` contra corrida entre digitação e salvamento assíncrono e preservação de `CancellationException`.
 
-Pendente após merge do PR #20 (`#8`) e desbloqueio de `#3`:
+Alinhamento mínimo em **Plano** (`#6`):
 
-1. Substituir `DEFAULT_CORPUS_VERIFIED_COMPLETE` pelo `CorpusCompletenessVerifier` / `UnverifiedCorpusCompletenessVerifier` do PR #20.
-2. Conectar `TodayRoute(repository = container.readingRepository, preferencesStore = container.userPreferencesStore)` na aba **Hoje** de `MainActivity.kt` e linkar `docs/today.md` em `docs/README.md`.
-3. Quando `#3` for resolvida com fonte ARA autorizada, injetar o verificador real no composition root (`PeregrinusContainer`).
+- `PlanRepositoryBridge.hasLoadedCorpus(repository, completenessVerifier = UnverifiedCorpusCompletenessVerifier)` passou a usar o mesmo verificador fail-closed compartilhado de `#20`, evitando sinalizar corpus disponível sem comprovação.
+
+Pendente após desbloqueio de `#3`:
+
+1. Quando `#3` for resolvida com fonte ARA autorizada, injetar o verificador real no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`TodayLogicTest` e `TodayPlanPresenterTest`, além das suítes de `#4`/`#6`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `TodayRepositoryIntegrationTest` (Robolectric/Room/DataStore), compilação Compose de `TodayRoute.kt` / `TodayScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`TodayLogicTest`, `TodayPlanPresenterTest` e suítes de `#4`/`#6`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
+- `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Compose/Robolectric), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).

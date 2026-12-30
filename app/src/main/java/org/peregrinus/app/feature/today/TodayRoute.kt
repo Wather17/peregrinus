@@ -8,31 +8,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.UserPreferencesStore
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
+import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
 
 /**
  * Reusable Compose route for Tela Hoje (#7).
- * Accepts shared [ReadingRepository] and [UserPreferencesStore] directly so MainActivity can
- * plug in PeregrinusContainer after PR #20 (#8) merges, without touching navigation here.
- *
- * Defaults to fail-closed [TodayRepositoryBridge.DEFAULT_CORPUS_VERIFIED_COMPLETE] until PR #20's
- * CorpusCompletenessVerifier and issue #3's real authorized ARA verification are integrated.
+ * Connects to the shared [ReadingRepository] and [UserPreferencesStore] from PeregrinusContainer,
+ * resolves the current calendar day in the device's local [zoneId] (no hardcoded UTC),
+ * and defaults to fail-closed [UnverifiedCorpusCompletenessVerifier] until issue #3 provides
+ * real authorized ARA provenance verification.
  */
 @Composable
 fun TodayRoute(
     repository: ReadingRepository,
     preferencesStore: UserPreferencesStore,
     modifier: Modifier = Modifier,
-    todayEpochDay: () -> Long = { LocalDate.now().toEpochDay() },
+    zoneId: ZoneId = ZoneId.systemDefault(),
     clockMillis: () -> Long = { System.currentTimeMillis() },
-    isCorpusVerifiedComplete: (List<CorpusVerseEntity>) -> Boolean = TodayRepositoryBridge.DEFAULT_CORPUS_VERIFIED_COMPLETE,
+    todayEpochDay: () -> Long = { TodayRepositoryBridge.localEpochDay(clockMillis(), zoneId) },
+    completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
 ) {
-    val initialDay = remember { todayEpochDay() }
+    val initialDay = remember(zoneId) { todayEpochDay() }
     var state by remember(repository, preferencesStore) {
         mutableStateOf(
             TodayLogic.buildNoCorpusState(todayEpochDay = initialDay).copy(
@@ -48,13 +49,13 @@ fun TodayRoute(
     var isSubmitting by remember(repository) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(repository, preferencesStore, isCorpusVerifiedComplete) {
+    LaunchedEffect(repository, preferencesStore, zoneId, completenessVerifier) {
         try {
             TodayRepositoryBridge.observeTodayState(
                 repository = repository,
                 preferencesStore = preferencesStore,
                 todayEpochDay = todayEpochDay,
-                isCorpusVerifiedComplete = isCorpusVerifiedComplete,
+                completenessVerifier = completenessVerifier,
             ).collect { updated ->
                 state = updated.copy(
                     manualDraft = manualDraft,
@@ -90,7 +91,7 @@ fun TodayRoute(
                         segment = segment,
                         todayEpochDay = todayEpochDay(),
                         recordedAtEpochMillis = clockMillis(),
-                        isCorpusVerifiedComplete = isCorpusVerifiedComplete,
+                        completenessVerifier = completenessVerifier,
                     )
                     feedbackMessage = when (outcome) {
                         is TodayRecordingOutcome.Recorded -> outcome.feedback
@@ -124,7 +125,7 @@ fun TodayRoute(
                         draft = submittedDraft,
                         todayEpochDay = todayEpochDay(),
                         recordedAtEpochMillis = clockMillis(),
-                        isCorpusVerifiedComplete = isCorpusVerifiedComplete,
+                        completenessVerifier = completenessVerifier,
                     )
                     when (outcome) {
                         is TodayRecordingOutcome.Recorded -> {

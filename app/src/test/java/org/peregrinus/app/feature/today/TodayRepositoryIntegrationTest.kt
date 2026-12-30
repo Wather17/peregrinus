@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +28,7 @@ import org.peregrinus.app.data.UserPreferencesStore
 import org.peregrinus.app.feature.plan.PlanConfiguration
 import org.peregrinus.app.feature.plan.ReadingSchedule
 import org.peregrinus.app.feature.plan.toEntity
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -40,7 +43,7 @@ class TodayRepositoryIntegrationTest {
 
     private val anchorDate = LocalDate.of(2024, 3, 4) // Monday
     private val anchorDay = anchorDate.toEpochDay()
-    private val syntheticVerified: (List<CorpusVerseEntity>) -> Boolean = { it.isNotEmpty() }
+    private val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
 
     @Before
     fun setUp() {
@@ -70,7 +73,7 @@ class TodayRepositoryIntegrationTest {
     )
 
     @Test
-    fun emptyAndUnverifiedSixtySixBookCorpusRemainFailClosedNoCorpus() = runBlocking {
+    fun emptyAndUnverifiedSixtySixBookCorpusRemainFailClosedAndBlockRecording() = runBlocking {
         val emptyState = TodayRepositoryBridge.observeTodayState(
             repository = repository,
             preferencesStore = preferencesStore,
@@ -92,6 +95,38 @@ class TodayRepositoryIntegrationTest {
         assertFalse(unverifiedState.hasCorpus)
         assertTrue(unverifiedState.recommendedSegments.isEmpty())
         assertNull(unverifiedState.estimatedMinutes)
+        assertTrue(unverifiedState.feedbackMessage!!.contains("issue #3"))
+
+        // Recording recommended segment OR manual reading MUST stay blocked when verifier is default fail-closed.
+        val blockedSegment = TodayRepositoryBridge.recordSegment(
+            repository = repository,
+            segment = TodayRecommendedSegment(
+                firstOrdinal = 0,
+                lastOrdinal = 0,
+                label = "synthetic_1 1:1",
+                words = 10L,
+                completed = false,
+                epochDay = anchorDay,
+            ),
+            todayEpochDay = anchorDay,
+            recordedAtEpochMillis = 1_000L,
+        )
+        assertTrue(blockedSegment is TodayRecordingOutcome.Invalid)
+
+        val blockedManual = TodayRepositoryBridge.recordManualReading(
+            repository = repository,
+            draft = ManualReadingDraft(
+                startBookId = "synthetic_1",
+                startChapterText = "1",
+                startVerseText = "1",
+                readDateText = "2024-03-04",
+            ),
+            todayEpochDay = anchorDay,
+            recordedAtEpochMillis = 1_000L,
+        )
+        assertTrue(blockedManual is TodayRecordingOutcome.Invalid)
+        assertEquals("Dataset indisponível ou não verificado (issue #3).", (blockedManual as TodayRecordingOutcome.Invalid).feedback)
+        assertTrue(repository.observeReadingEvents().first().isEmpty())
     }
 
     @Test
@@ -118,7 +153,7 @@ class TodayRepositoryIntegrationTest {
             ),
             todayEpochDay = anchorDay,
             recordedAtEpochMillis = 2_000L,
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         )
         assertTrue(futureOutcome is TodayRecordingOutcome.Invalid)
         assertTrue(repository.observeReadingEvents().first().isEmpty())
@@ -134,7 +169,7 @@ class TodayRepositoryIntegrationTest {
             ),
             todayEpochDay = anchorDay,
             recordedAtEpochMillis = 3_000L,
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         ) as TodayRecordingOutcome.Recorded
 
         // Planner now splits today's recommendation into 2 non-contiguous segments (0..0 and 2..2).
@@ -142,7 +177,7 @@ class TodayRepositoryIntegrationTest {
             repository = repository,
             preferencesStore = preferencesStore,
             todayEpochDay = { anchorDay },
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         ).first()
         assertEquals(TodayPlanStatus.ACTIVE, afterMiddle.status)
         assertEquals(2, afterMiddle.recommendedSegments.size)
@@ -161,7 +196,7 @@ class TodayRepositoryIntegrationTest {
             ),
             todayEpochDay = anchorDay,
             recordedAtEpochMillis = 4_000L,
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         )
         assertTrue(dupOutcome is TodayRecordingOutcome.AlreadyRead)
         assertEquals(1, repository.observeReadingEvents().first().size)
@@ -172,7 +207,7 @@ class TodayRepositoryIntegrationTest {
             repository = repository,
             preferencesStore = preferencesStore,
             todayEpochDay = { anchorDay },
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         ).first()
         assertNull(noTimeState.estimatedMinutes)
 
@@ -182,12 +217,66 @@ class TodayRepositoryIntegrationTest {
             repository = repository,
             preferencesStore = preferencesStore,
             todayEpochDay = { anchorDay },
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         ).first()
         assertEquals(0L, afterUndo.totalReadWords)
         assertEquals(1, afterUndo.recommendedSegments.size)
         assertEquals(0, afterUndo.recommendedSegments.single().firstOrdinal)
         assertEquals(2, afterUndo.recommendedSegments.single().lastOrdinal)
+    }
+
+    @Test
+    fun localEpochDayUsesDeviceTimezoneNotUtcForTodayAndRetroactiveValidation() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        val rioBranco = ZoneId.of("America/Rio_Branco") // UTC-5
+        // 2024-03-05T02:00:00Z is still 2024-03-04T21:00:00-05:00 locally.
+        val instantMillis = Instant.parse("2024-03-05T02:00:00Z").toEpochMilli()
+        val localToday = TodayRepositoryBridge.localEpochDay(instantMillis, rioBranco)
+        assertEquals(LocalDate.of(2024, 3, 4).toEpochDay(), localToday)
+
+        // UTC date (2024-03-05) is still in the future locally and MUST be rejected.
+        val utcNextDay = TodayRepositoryBridge.recordManualReading(
+            repository = repository,
+            draft = ManualReadingDraft(
+                startBookId = "synthetic_a",
+                startChapterText = "1",
+                startVerseText = "1",
+                readDateText = "2024-03-05",
+            ),
+            todayEpochDay = localToday,
+            recordedAtEpochMillis = instantMillis,
+            completenessVerifier = syntheticVerifier,
+        )
+        assertTrue(utcNextDay is TodayRecordingOutcome.Invalid)
+
+        // Local date (2024-03-04) and retroactive date (2024-03-03) MUST succeed.
+        val localRecord = TodayRepositoryBridge.recordManualReading(
+            repository = repository,
+            draft = ManualReadingDraft(
+                startBookId = "synthetic_a",
+                startChapterText = "1",
+                startVerseText = "1",
+                readDateText = "2024-03-04",
+            ),
+            todayEpochDay = localToday,
+            recordedAtEpochMillis = instantMillis,
+            completenessVerifier = syntheticVerifier,
+        )
+        assertTrue(localRecord is TodayRecordingOutcome.Recorded)
+
+        val retroactive = TodayRepositoryBridge.recordManualReading(
+            repository = repository,
+            draft = ManualReadingDraft(
+                startBookId = "synthetic_a",
+                startChapterText = "1",
+                startVerseText = "2",
+                readDateText = "2024-03-03",
+            ),
+            todayEpochDay = localToday,
+            recordedAtEpochMillis = instantMillis + 1_000L,
+            completenessVerifier = syntheticVerifier,
+        ) as TodayRecordingOutcome.Recorded
+        assertEquals(LocalDate.of(2024, 3, 3).toEpochDay(), retroactive.undoBanner.readEpochDay)
     }
 
     @Test
@@ -207,7 +296,7 @@ class TodayRepositoryIntegrationTest {
             repository = repository,
             preferencesStore = preferencesStore,
             todayEpochDay = { anchorDay },
-            isCorpusVerifiedComplete = syntheticVerified,
+            completenessVerifier = syntheticVerifier,
         ).first()
         assertEquals(TodayPlanStatus.REST_DAY, state.status)
         assertTrue(state.recommendedSegments.isEmpty())

@@ -8,7 +8,16 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.runtime.mutableStateOf
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -18,11 +27,17 @@ import org.junit.runner.RunWith
 import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingRepository
+import org.peregrinus.app.data.UserPreferencesStore
 import org.peregrinus.app.feature.plan.PlanConfigScreen
 import org.peregrinus.app.feature.plan.PlanConfigStateHolder
+import org.peregrinus.app.feature.plan.PlanConfiguration
 import org.peregrinus.app.feature.plan.PlanPreferencesUiState
 import org.peregrinus.app.feature.plan.PlanRepositoryBridge
+import org.peregrinus.app.feature.plan.ReadingSchedule
+import org.peregrinus.app.feature.plan.toEntity
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 import org.peregrinus.app.feature.progress.ProgressRoute
+import org.peregrinus.app.feature.today.TodayRoute
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -35,7 +50,15 @@ class PeregrinusAppTest {
     fun initialScreenShowsTodayAndAllDestinations() {
         composeRule.setContent { PeregrinusApp() }
 
-        composeRule.onNodeWithText("Hoje selecionado").assertExists()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Dataset indisponível")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Dataset indisponível").assertExists()
+        composeRule.onNodeWithText("Leitura recomendada", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Registrar leitura").assertDoesNotExist()
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Progresso").assertExists()
         composeRule.onNodeWithText("Plano").assertExists()
     }
@@ -161,6 +184,149 @@ class PeregrinusAppTest {
             composeRule.onNodeWithText("Progresso indisponível").assertExists()
             composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
         } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun todayRouteWithUnverifiedCorpusRemainsFailClosed() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repository = ReadingRepository(db)
+        val prefsFile = File.createTempFile("peregrinus_app_today_unverified", ".preferences_pb")
+        prefsFile.deleteOnExit()
+        val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsStore = UserPreferencesStore(
+            PreferenceDataStoreFactory.create(scope = prefsScope) { prefsFile },
+        )
+        try {
+            runBlocking {
+                val syntheticBooks = (1..66).map { order ->
+                    CorpusVerseEntity(
+                        ordinal = order - 1,
+                        bookId = "synthetic_$order",
+                        bookOrder = order,
+                        chapter = 1,
+                        verse = 1,
+                        wordCount = 10,
+                    )
+                }
+                repository.replaceCorpus(syntheticBooks)
+                val anchor = LocalDate.of(2024, 3, 4).toEpochDay()
+                repository.savePlan(
+                    PlanConfiguration(
+                        startEpochDay = anchor,
+                        endEpochDay = anchor + 30,
+                        schedule = ReadingSchedule.shift12x36(anchor, readOnShiftDay = true),
+                        wordsPerMinute = 200,
+                        dailyWordLimit = 500L,
+                        marginFraction = 0.0,
+                    ).toEntity(updatedAtEpochMillis = 1_000L),
+                )
+            }
+
+            composeRule.setContent {
+                TodayRoute(
+                    repository = repository,
+                    preferencesStore = prefsStore,
+                )
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("issue #3", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("Dataset indisponível").assertExists()
+            composeRule.onNodeWithText("Leitura recomendada", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Registrar leitura").assertDoesNotExist()
+            composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
+        } finally {
+            prefsScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test
+    fun todayRouteWithSyntheticVerifierSupportsLocalDateRecordAndUndo() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repository = ReadingRepository(db)
+        val prefsFile = File.createTempFile("peregrinus_app_today_synth", ".preferences_pb")
+        prefsFile.deleteOnExit()
+        val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsStore = UserPreferencesStore(
+            PreferenceDataStoreFactory.create(scope = prefsScope) { prefsFile },
+        )
+        // Explicit test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+        val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
+        val rioBranco = ZoneId.of("America/Rio_Branco") // UTC-5
+        // 2024-03-05T02:00:00Z is still 2024-03-04T21:00:00-05:00 locally.
+        val localClockMillis = Instant.parse("2024-03-05T02:00:00Z").toEpochMilli()
+        val localAnchorDay = LocalDate.of(2024, 3, 4).toEpochDay()
+        try {
+            runBlocking {
+                repository.replaceCorpus(
+                    listOf(
+                        CorpusVerseEntity(0, "synthetic_a", 1, 1, 1, 100),
+                        CorpusVerseEntity(1, "synthetic_a", 1, 1, 2, 50),
+                        CorpusVerseEntity(2, "synthetic_a", 1, 1, 3, 200),
+                    ),
+                )
+                repository.savePlan(
+                    PlanConfiguration(
+                        startEpochDay = localAnchorDay,
+                        endEpochDay = localAnchorDay,
+                        schedule = ReadingSchedule.shift12x36(localAnchorDay, readOnShiftDay = true),
+                        wordsPerMinute = 200,
+                        dailyWordLimit = 500L,
+                        marginFraction = 0.0,
+                    ).toEntity(updatedAtEpochMillis = 1_000L),
+                )
+            }
+
+            composeRule.setContent {
+                TodayRoute(
+                    repository = repository,
+                    preferencesStore = prefsStore,
+                    zoneId = rioBranco,
+                    clockMillis = { localClockMillis },
+                    completenessVerifier = syntheticVerifier,
+                )
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Leitura recomendada (2024-03-04)")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            composeRule.onNodeWithText("2024-03-04").assertExists()
+
+            // Register a manual reading for the local date (2024-03-04), then undo it.
+            composeRule.onNodeWithText("Livro inicial").performScrollTo().performTextInput("synthetic_a")
+            composeRule.onAllNodesWithText("Cap.")[0].performScrollTo().performTextInput("1")
+            composeRule.onAllNodesWithText("Vers.")[0].performScrollTo().performTextInput("2")
+            composeRule.onNodeWithText("Registrar leitura").performScrollTo().performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Desfazer")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertEquals(1, runBlocking { repository.observeReadingEvents().first().size })
+
+            composeRule.onNodeWithText("Desfazer").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Registro desfeito", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertEquals(0, runBlocking { repository.getCompletedRanges().size })
+        } finally {
+            prefsScope.cancel()
             db.close()
         }
     }

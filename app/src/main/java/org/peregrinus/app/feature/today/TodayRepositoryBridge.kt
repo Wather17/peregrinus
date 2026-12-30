@@ -1,5 +1,7 @@
 package org.peregrinus.app.feature.today
 
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -11,6 +13,8 @@ import org.peregrinus.app.data.UserPreferencesStore
 import org.peregrinus.app.domain.CorpusVerse
 import org.peregrinus.app.domain.VerseRange
 import org.peregrinus.app.feature.plan.toPlanConfiguration
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
+import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
 
 /**
  * Result of attempting to record a recommended segment or manual/retroactive reading.
@@ -29,21 +33,30 @@ sealed interface TodayRecordingOutcome {
 
 /**
  * Reactive bridge connecting Tela Hoje (#7) to the shared ReadingRepository (#17),
- * UserPreferencesStore (#17), PlanPersistenceMapper (#19), and AdaptivePlanner (#16).
+ * UserPreferencesStore (#17), PlanPersistenceMapper (#19), AdaptivePlanner (#16),
+ * and CorpusCompletenessVerifier (#20).
  *
- * Fail-closed corpus verification:
- * PR #20 (issue #8) introduces CorpusCompletenessVerifier, which is not yet merged on main.
- * Until PR #20 and issue #3 are integrated, [DEFAULT_CORPUS_VERIFIED_COMPLETE] always returns false.
- * Replace this lambda with CorpusCompletenessVerifier / UnverifiedCorpusCompletenessVerifier after PR #20 merges.
+ * Defaults to [UnverifiedCorpusCompletenessVerifier] (fail-closed) until issue #3
+ * provides real authorized ARA provenance verification.
  */
 object TodayRepositoryBridge {
-    val DEFAULT_CORPUS_VERIFIED_COMPLETE: (List<CorpusVerseEntity>) -> Boolean = { false }
+    /**
+     * Converts epoch milliseconds to the local calendar epoch day in [zoneId]
+     * (defaults to device timezone; never hardcodes UTC).
+     */
+    fun localEpochDay(
+        clockMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long = Instant.ofEpochMilli(clockMillis)
+        .atZone(zoneId)
+        .toLocalDate()
+        .toEpochDay()
 
     fun observeTodayState(
         repository: ReadingRepository,
         preferencesStore: UserPreferencesStore,
         todayEpochDay: () -> Long,
-        isCorpusVerifiedComplete: (List<CorpusVerseEntity>) -> Boolean = DEFAULT_CORPUS_VERIFIED_COMPLETE,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     ): Flow<TodayUiState> = combine(
         repository.observePlan(),
         repository.observeCompletedRanges(),
@@ -53,7 +66,8 @@ object TodayRepositoryBridge {
         val today = todayEpochDay()
         try {
             val corpusEntities = repository.getCorpusVerses()
-            val verifiedComplete = isCorpusVerifiedComplete(corpusEntities)
+            val verifiedComplete = corpusEntities.isNotEmpty() &&
+                completenessVerifier.isVerifiedComplete(corpusEntities)
             val planConfig = planEntity?.toPlanConfiguration()
             val domainCorpus = corpusEntities.map { it.toDomainCorpusVerse() }
             val domainCompleted = completedEntities.map { VerseRange(it.firstOrdinal, it.lastOrdinal) }
@@ -97,10 +111,10 @@ object TodayRepositoryBridge {
         segment: TodayRecommendedSegment,
         todayEpochDay: Long,
         recordedAtEpochMillis: Long,
-        isCorpusVerifiedComplete: (List<CorpusVerseEntity>) -> Boolean = DEFAULT_CORPUS_VERIFIED_COMPLETE,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     ): TodayRecordingOutcome {
         val corpusEntities = repository.getCorpusVerses()
-        if (corpusEntities.isEmpty() || !isCorpusVerifiedComplete(corpusEntities)) {
+        if (corpusEntities.isEmpty() || !completenessVerifier.isVerifiedComplete(corpusEntities)) {
             return TodayRecordingOutcome.Invalid(
                 errors = mapOf(TodayField.GENERAL to "Nenhum dataset verificado carregado para registrar leituras."),
                 feedback = "Dataset indisponível ou não verificado (issue #3).",
@@ -153,10 +167,17 @@ object TodayRepositoryBridge {
         draft: ManualReadingDraft,
         todayEpochDay: Long,
         recordedAtEpochMillis: Long,
-        isCorpusVerifiedComplete: (List<CorpusVerseEntity>) -> Boolean = DEFAULT_CORPUS_VERIFIED_COMPLETE,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     ): TodayRecordingOutcome {
         val corpusEntities = repository.getCorpusVerses()
-        val verifiedComplete = isCorpusVerifiedComplete(corpusEntities)
+        val verifiedComplete = corpusEntities.isNotEmpty() &&
+            completenessVerifier.isVerifiedComplete(corpusEntities)
+        if (!verifiedComplete) {
+            return TodayRecordingOutcome.Invalid(
+                errors = mapOf(TodayField.GENERAL to "Nenhum dataset verificado carregado para registrar leituras."),
+                feedback = "Dataset indisponível ou não verificado (issue #3).",
+            )
+        }
         val todayCorpus = corpusEntities.map { it.toTodayCorpusVerse() }
         val completed = repository.getCompletedRanges().map { TodayOrdinalRange(it.firstOrdinal, it.lastOrdinal) }
 
@@ -164,7 +185,7 @@ object TodayRepositoryBridge {
             val result = TodayLogic.validateManualReading(
                 draft = draft,
                 corpus = todayCorpus,
-                corpusComplete = verifiedComplete,
+                corpusComplete = true,
                 completedRanges = completed,
                 todayEpochDay = todayEpochDay,
             )

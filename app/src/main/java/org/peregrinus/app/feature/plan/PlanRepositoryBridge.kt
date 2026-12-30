@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.map
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.ThemeMode
 import org.peregrinus.app.data.UserPreferencesStore
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
+import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
 
 /**
  * Thin persistence/preferences bridge connecting Tela Plano (#6) to the shared
@@ -14,8 +16,13 @@ object PlanRepositoryBridge {
     fun observePlanConfigurations(repository: ReadingRepository): Flow<PlanConfiguration?> =
         repository.observePlan().map { entity -> entity?.toPlanConfiguration() }
 
-    suspend fun hasLoadedCorpus(repository: ReadingRepository): Boolean =
-        repository.getCorpusVerses().isNotEmpty()
+    suspend fun hasLoadedCorpus(
+        repository: ReadingRepository,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
+    ): Boolean {
+        val corpus = repository.getCorpusVerses()
+        return corpus.isNotEmpty() && completenessVerifier.isVerifiedComplete(corpus)
+    }
 
     suspend fun savePlan(
         repository: ReadingRepository,
