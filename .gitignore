@@ -1,0 +1,19 @@
+# AI agent backups
+/.agent-init-backups/
+# Synced GitHub issues
+/issues/
+
+# Android/Kotlin and local-only data
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+.env
+.env.*
+/private-data/
