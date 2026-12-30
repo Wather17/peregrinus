@@ -8,4 +8,4 @@ Não contém texto bíblico. Dados reais ARA dependem de fonte e permissões ver
 
 ## Desenvolvimento Android
 
-Requisitos e comandos de build estão em [docs/android-setup.md](docs/android-setup.md). A CI executa testes JVM, lint e `assembleDebug`; o APK debug sem assinatura fica disponível como artifact por sete dias.
+Requisitos, build unsigned e assinatura manual estão em [docs/android-setup.md](docs/android-setup.md) e [docs/build.md](docs/build.md). A política e o bloqueio do dataset ARA estão em [docs/dataset.md](docs/dataset.md), e o estado da CI/testes em [docs/testing.md](docs/testing.md).
