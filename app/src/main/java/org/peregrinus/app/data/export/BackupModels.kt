@@ -59,6 +59,15 @@ data class BackupPayload(
         get() = readingEvents.isNotEmpty() || completedRanges.isNotEmpty()
 }
 
+data class BackupImportSummary(
+    val planUpdated: Boolean,
+    val importedEvents: Int,
+    val activeEvents: Int,
+    val revertedEvents: Int,
+    val normalizedRangeCount: Int,
+    val historyPreserved: Boolean,
+)
+
 enum class BackupErrorCode {
     PAYLOAD_TOO_LARGE,
     INVALID_SYNTAX,

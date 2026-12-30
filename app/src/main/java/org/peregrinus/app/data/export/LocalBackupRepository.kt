@@ -10,23 +10,16 @@ import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.RangeNormalizer
 import org.peregrinus.app.data.ReadingEventEntity
 import org.peregrinus.app.data.ReadingPlanEntity
-
-data class BackupImportSummary(
-    val planUpdated: Boolean,
-    val importedEvents: Int,
-    val activeEvents: Int,
-    val revertedEvents: Int,
-    val normalizedRangeCount: Int,
-    val historyPreserved: Boolean,
-)
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
+import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
 
 /**
  * Transactional local backup export/import layer built over the shared [PeregrinusDatabase].
  * Does not change Room schema, existing ReadingRepository methods, or DataStore preferences.
  *
- * Corpus verification remains fail-closed by default via [BackupJsonCodec.DEFAULT_CORPUS_VERIFIED_COMPLETE]
- * until PR #20 (issue #8) merges its CorpusCompletenessVerifier contract and issue #3 provides real
- * authorized ARA provenance verification.
+ * Uses the shared [CorpusCompletenessVerifier] from #20, defaulting to fail-closed
+ * [UnverifiedCorpusCompletenessVerifier] until issue #3 provides real authorized ARA
+ * provenance verification.
  */
 class LocalBackupRepository(
     private val database: PeregrinusDatabase,
@@ -36,17 +29,17 @@ class LocalBackupRepository(
     /**
      * Exports a consistent snapshot inside a single Room transaction.
      * - Without history/progress: allows plan-only or empty backup with corpus_fingerprint = null
-     *   without requiring a corpus or invoking [isCorpusVerifiedComplete].
-     * - With history/progress: fails closed unless stored corpus references exist AND pass
-     *   [isCorpusVerifiedComplete] inside the transaction (default `{ false }` until PR #20/#3),
-     *   validates bounds of ALL events (including reverted) and stored completed_ranges before
-     *   encoding, verifies range coherence, and computes SHA-256 fingerprint (no text/word counts).
+     *   without requiring a corpus or invoking [completenessVerifier].
+     * - With history/progress: fails closed unless stored corpus entities exist AND pass
+     *   [completenessVerifier] inside the transaction (default [UnverifiedCorpusCompletenessVerifier]
+     *   until issue #3), validates bounds of ALL events (including reverted) and stored
+     *   completed_ranges before encoding, verifies range coherence, and computes SHA-256 fingerprint
+     *   (never includes biblical text or word counts).
      * - Exports reading events in original insertion order (`id ASC`) so `undoLastEvent` (`id DESC`)
      *   semantics are preserved on restore without exporting database IDs.
      */
     suspend fun exportBackup(
-        isCorpusVerifiedComplete: (List<BackupCorpusReference>) -> Boolean =
-            BackupJsonCodec.DEFAULT_CORPUS_VERIFIED_COMPLETE,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     ): BackupResult<String> = try {
         val payloadResult = database.withTransaction {
             val planEntity = dao.getPlan()
@@ -55,26 +48,26 @@ class LocalBackupRepository(
 
             val hasHistoryOrProgress = eventEntities.isNotEmpty() || storedRangeEntities.isNotEmpty()
             val fingerprint = if (hasHistoryOrProgress) {
-                val corpusRefs = dao.getAllCorpusVerses().map { it.toBackupCorpusReference() }
-                if (corpusRefs.isEmpty()) {
+                val corpusEntities = dao.getAllCorpusVerses()
+                if (corpusEntities.isEmpty()) {
                     return@withTransaction BackupResult.Failure(
                         BackupErrorCode.CORPUS_REQUIRED,
                         "Não é possível exportar progresso ou histórico sem corpus de referência local.",
                     )
                 }
-                if (!isCorpusVerifiedComplete(corpusRefs)) {
+                if (!completenessVerifier.isVerifiedComplete(corpusEntities)) {
                     return@withTransaction BackupResult.Failure(
                         BackupErrorCode.CORPUS_UNVERIFIED,
                         "O corpus local não possui verificação de completude ou proveniência ARA autorizada (issue #3).",
                     )
                 }
+                val corpusRefs = corpusEntities.map { it.toBackupCorpusReference() }
                 val computedFingerprint = when (val fp = CorpusReferenceFingerprint.compute(corpusRefs)) {
                     is BackupResult.Success -> fp.value
                     is BackupResult.Failure -> return@withTransaction fp
                 }
 
-                val corpusSize = corpusRefs.size
-                val boundsError = validateExportBounds(eventEntities, storedRangeEntities, corpusSize)
+                val boundsError = validateExportBounds(eventEntities, storedRangeEntities, corpusRefs.size)
                 if (boundsError != null) {
                     return@withTransaction boundsError
                 }
@@ -125,8 +118,9 @@ class LocalBackupRepository(
 
     /**
      * Strictly decodes [rawJson] before opening a transaction, then revalidates overwrite
-     * confirmation, corpus verification, canonical reference SHA-256 fingerprint, and ordinal
-     * bounds INSIDE the same single Room transaction before any write.
+     * confirmation, corpus verification via [completenessVerifier] (evaluated once against live
+     * [CorpusVerseEntity] rows), canonical reference SHA-256 fingerprint, and ordinal bounds
+     * INSIDE the same single Room transaction before any write.
      *
      * Any error rolls back all writes and preserves existing plan, events, and ranges.
      * A plan-only/empty backup never deletes existing reading history or completed ranges.
@@ -135,8 +129,7 @@ class LocalBackupRepository(
     suspend fun importBackup(
         rawJson: String,
         confirmOverwriteExisting: Boolean = false,
-        isCorpusVerifiedComplete: (List<BackupCorpusReference>) -> Boolean =
-            BackupJsonCodec.DEFAULT_CORPUS_VERIFIED_COMPLETE,
+        completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
     ): BackupResult<BackupImportSummary> {
         val payload = when (val decoded = BackupJsonCodec.decode(rawJson)) {
             is BackupResult.Success -> decoded.value
@@ -160,13 +153,17 @@ class LocalBackupRepository(
                     )
                 }
 
-                // Revalidate against live corpus inside the same transaction before any write.
-                val targetRefs = dao.getAllCorpusVerses().map { it.toBackupCorpusReference() }
+                // Evaluate shared verifier against live CorpusVerseEntity rows inside the same transaction.
+                val targetEntities = dao.getAllCorpusVerses()
+                val verifiedComplete = payload.hasProgressOrHistory &&
+                    targetEntities.isNotEmpty() &&
+                    completenessVerifier.isVerifiedComplete(targetEntities)
+                val targetRefs = targetEntities.map { it.toBackupCorpusReference() }
                 when (
                     val validated = BackupJsonCodec.validateForImport(
                         payload = payload,
                         targetCorpus = targetRefs,
-                        isCorpusVerifiedComplete = isCorpusVerifiedComplete,
+                        isCorpusVerifiedComplete = { verifiedComplete },
                     )
                 ) {
                     is BackupResult.Success -> Unit

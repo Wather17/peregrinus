@@ -45,13 +45,12 @@ Quando há qualquer evento (inclusive revertido) ou intervalo concluído, `corpu
 - Não inclui texto bíblico nem `word_count`, permitindo correções de contagem de palavras sem quebrar compatibilidade quando as referências canônicas forem idênticas.
 - Backup **apenas de plano** (ou vazio) é permitido sem corpus (`corpus_fingerprint = null`).
 
-## Política fail-closed na importação
+## Política fail-closed (verificador compartilhado `#20`)
 
-`BackupJsonCodec.validateForImport(...)` mantém o ponto mínimo de injeção `isCorpusVerifiedComplete: (List<BackupCorpusReference>) -> Boolean = DEFAULT_CORPUS_VERIFIED_COMPLETE` (sempre `false` até merge do PR #20 e desbloqueio da issue #3):
+`LocalBackupRepository` usa o contrato compartilhado `CorpusCompletenessVerifier` do `#20` (com default fail-closed `UnverifiedCorpusCompletenessVerifier` até a issue `#3`), avaliando diretamente as entidades `CorpusVerseEntity` vivas dentro da transação Room — sem duplicar lógica de verificação. `BackupJsonCodec.validateForImport(...)` mantém o ponto de injeção puro (sem dependência Android) para testes isolados do codec.
 
 - Sem progresso/histórico: permitido sem corpus.
 - Com progresso/histórico: exige `corpus_fingerprint`, corpus local presente, verificação positiva de completude/proveniência (`CORPUS_UNVERIFIED` por padrão), correspondência exata do SHA-256 (`FINGERPRINT_MISMATCH`) e todos os ordinais dentro dos limites (`RANGE_OUT_OF_BOUNDS`).
-- Após merge do PR #20 (`#8`), substituir a lambda padrão pelo contrato `CorpusCompletenessVerifier` / `UnverifiedCorpusCompletenessVerifier`.
 
 ## Camada transacional Room (`LocalBackupRepository` — implementada)
 
@@ -63,32 +62,33 @@ Adições mínimas em `PeregrinusDao` (zero alteração em métodos existentes e
 
 Regras implementadas em `LocalBackupRepository`:
 
-1. **`exportBackup(isCorpusVerifiedComplete = DEFAULT_CORPUS_VERIFIED_COMPLETE)`:** executa dentro de `database.withTransaction` para gerar snapshot consistente:
-   - Sem histórico/progresso permite backup somente de plano/vazio (`corpus_fingerprint = null`) sem exigir corpus ou chamar `isCorpusVerifiedComplete`.
-   - Com histórico/progresso (incluindo apenas eventos revertidos) **falha fechado** (`CORPUS_UNVERIFIED` por padrão até PR `#20`/`#3`) sem produzir JSON, exige corpus local (`CORPUS_REQUIRED`), calcula o SHA-256 das referências, valida limites de **todos** os eventos (inclusive revertidos) e `completed_ranges` armazenados (`INVALID_VALUE`/`RANGE_OUT_OF_BOUNDS`) e verifica coerência entre `completed_ranges` e eventos ativos (`INCOHERENT_RANGES`).
+1. **`exportBackup(completenessVerifier = UnverifiedCorpusCompletenessVerifier)`:** executa dentro de `database.withTransaction` para gerar snapshot consistente:
+   - Sem histórico/progresso permite backup somente de plano/vazio (`corpus_fingerprint = null`) sem exigir corpus ou chamar `completenessVerifier`.
+   - Com histórico/progresso (incluindo apenas eventos revertidos) **falha fechado** (`CORPUS_UNVERIFIED` por padrão até `#3`) sem produzir JSON, exige corpus local (`CORPUS_REQUIRED`), calcula o SHA-256 das referências, valida limites de **todos** os eventos (inclusive revertidos) e `completed_ranges` armazenados (`INVALID_VALUE`/`RANGE_OUT_OF_BOUNDS`) e verifica coerência entre `completed_ranges` e eventos ativos (`INCOHERENT_RANGES`).
    - **Semântica de ordem:** exporta `reading_events` na ordem original de inserção (`ORDER BY id ASC`), **sem** exportar IDs de banco nem reordenar por `read_epoch_day`/`recorded_at_epoch_millis`. Isso preserva a semântica de `undoLastEvent()` (`ORDER BY id DESC LIMIT 1`) mesmo quando um evento retroativo foi inserido por último, mantendo a exibição cronológica por data na UI (`observeReadingEvents()`).
-2. **`importBackup(rawJson, confirmOverwriteExisting = false, isCorpusVerifiedComplete = DEFAULT_CORPUS_VERIFIED_COMPLETE)`:**
+2. **`importBackup(rawJson, confirmOverwriteExisting = false, completenessVerifier = UnverifiedCorpusCompletenessVerifier)`:**
    - Decodifica estritamente (`BackupJsonCodec.decode`) **antes** da transação.
    - Dentro da **mesma** `database.withTransaction`:
      - Exige `confirmOverwriteExisting = true` quando houver histórico/progresso existente (para backup com progresso) ou quando substituir um plano existente (`OVERWRITE_CONFIRMATION_REQUIRED`).
-     - Revalida contra o corpus vivo usando `isCorpusVerifiedComplete` (padrão fail-closed `{ false }` até PR `#20`/`#3`) e SHA-256 das referências.
+     - Revalida contra as entidades `CorpusVerseEntity` vivas usando `completenessVerifier` (uma única avaliação) e SHA-256 das referências.
      - Backup **somente de plano ou vazio** **nunca** apaga `reading_events` ou `completed_ranges` existentes (`historyPreserved = true`).
      - Com progresso/histórico validado: atualiza `reading_plans` (se `plan != null`), substitui `reading_events` inserindo **exatamente na ordem da lista JSON** (sem sort/dedup que altere a posição semântica; novos IDs gerados automaticamente preservam a ordem para `undoLastEvent`) e reconstrói `completed_ranges` deterministicamente com `RangeNormalizer.normalize`.
      - Qualquer falha no meio da transação executa rollback completo e retorna `STORAGE_ERROR`.
    - Não altera preferências do `DataStore` (fora do escopo do backup v1).
 
-## Desenho SAF sem permissão ampla (pendente)
+## Adapter SAF independente e E/S limitada (preparados, não conectados ao Plano)
 
-- Exportar: `ActivityResultContracts.CreateDocument("application/json")` → gravar exclusivamente na `Uri` escolhida via `ContentResolver.openOutputStream(uri)`.
-- Importar: `ActivityResultContracts.OpenDocument()` com `arrayOf("application/json")` → ler exclusivamente da `Uri` escolhida via `ContentResolver.openInputStream(uri)`.
-- Não declarar `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` nem `MANAGE_EXTERNAL_STORAGE`.
+- **`BackupStreamIo`:** lê em blocos com teto estrito de `2 MiB` (`MAX_BACKUP_BYTES`) **antes** de alocar/exceder o stream (no máximo `maxBytes + 1` byte de sonda), decodifica/codifica UTF-8 em modo estrito (`CodingErrorAction.REPORT`, rejeitando sequências inválidas sem caractere substituto) e mapeia `IOException` para `STORAGE_ERROR`.
+- **`BackupActionsStateHolder`:** guarda `isBusy` (bloqueia double-submit em export/import/confirmação), feedback de loading/sucesso/erro e `pendingImport` contendo exatamente o `rawJson` já lido/validado — confirmar substituição **nunca** reabre outra URI nem perde o payload; cancelar limpa sem gravar nada.
+- **`BackupActionsSection` / `BackupActionsContent`:** usa `ActivityResultContracts.CreateDocument("application/json")` e `ActivityResultContracts.OpenDocument()` (`arrayOf("application/json")`), acessando exclusivamente a `Uri` escolhida pelo usuário via `ContentResolver` (nenhuma permissão ampla no `AndroidManifest.xml`). Na exportação, o arquivo de saída só é aberto após `exportBackup` retornar `Success`.
+- Não altera `MainActivity.kt`, `PlanRoute`, Plano ou navegação nesta rodada (aguarda merge do PR `#21`).
 
-## Pendente após merge dos PRs #20 (`#8`) e #21 (`#7`)
+## Pendente após merge do PR #21 (`#7`)
 
-1. Substituir `DEFAULT_CORPUS_VERIFIED_COMPLETE` pelo `CorpusCompletenessVerifier` / `UnverifiedCorpusCompletenessVerifier` do PR `#20`.
-2. Conectar ações Exportar/Importar com **SAF** e diálogo explícito de confirmação na aba **Plano**, e linkar `docs/backup.md` em `docs/README.md`.
+1. Conectar `BackupActionsSection` na aba **Plano** usando instância compartilhada de `LocalBackupRepository(container.database)` e linkar `docs/backup.md` em `docs/README.md`.
+2. Quando `#3` for resolvida com fonte ARA autorizada, injetar o `CorpusCompletenessVerifier` real no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`BackupJsonCodecTest` e `RangeNormalizerTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `BackupRepositoryIntegrationTest` (Robolectric/Room, incluindo rollback real via trigger SQLite), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`RangeNormalizerTest`, `BackupJsonCodecTest`, `BackupStreamIoTest`, `BackupActionsStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
+- `BackupRepositoryIntegrationTest` e `BackupActionsComposeTest` (Room/Robolectric/Compose), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).

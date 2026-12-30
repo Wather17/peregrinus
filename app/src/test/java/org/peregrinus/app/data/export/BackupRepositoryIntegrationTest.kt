@@ -17,6 +17,7 @@ import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingEventEntity
 import org.peregrinus.app.data.ReadingPlanEntity
 import org.peregrinus.app.data.ReadingRepository
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -27,8 +28,8 @@ class BackupRepositoryIntegrationTest {
     private lateinit var readingRepository: ReadingRepository
     private lateinit var backupRepository: LocalBackupRepository
 
-    // Test-only verifier for synthetic fixtures; production defaults to fail-closed `{ false }`.
-    private val syntheticVerifier: (List<BackupCorpusReference>) -> Boolean = { it.isNotEmpty() }
+    // Test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+    private val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
 
     @Before
     fun setUp() {
@@ -129,7 +130,7 @@ class BackupRepositoryIntegrationTest {
         val revertedId = readingRepository.recordReading(2, 3, readEpochDay = 19_785L, recordedAtEpochMillis = 30L)
         assertTrue(readingRepository.undoEvent(revertedId))
 
-        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
+        val exported = (backupRepository.exportBackup(completenessVerifier = syntheticVerifier) as BackupResult.Success).value
 
         val targetDb = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
             .allowMainThreadQueries()
@@ -152,7 +153,7 @@ class BackupRepositoryIntegrationTest {
                 targetBackupRepo.importBackup(
                     rawJson = exported,
                     confirmOverwriteExisting = true,
-                    isCorpusVerifiedComplete = syntheticVerifier,
+                    completenessVerifier = syntheticVerifier,
                 ),
             )
             assertTrue(summary.planUpdated)
@@ -175,13 +176,13 @@ class BackupRepositoryIntegrationTest {
         val originalPlan = samplePlan(endEpochDay = 20_000L)
         readingRepository.savePlan(originalPlan)
         readingRepository.recordReading(0, 0, readEpochDay = 19_786L, recordedAtEpochMillis = 10L)
-        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
+        val exported = (backupRepository.exportBackup(completenessVerifier = syntheticVerifier) as BackupResult.Success).value
 
         // Overwrite without confirmation must fail and preserve state.
         val unconfirmed = backupRepository.importBackup(
             rawJson = exported,
             confirmOverwriteExisting = false,
-            isCorpusVerifiedComplete = syntheticVerifier,
+            completenessVerifier = syntheticVerifier,
         ) as BackupResult.Failure
         assertEquals(BackupErrorCode.OVERWRITE_CONFIRMATION_REQUIRED, unconfirmed.code)
         assertEquals(originalPlan, readingRepository.getPlan())
@@ -204,7 +205,7 @@ class BackupRepositoryIntegrationTest {
             val mismatch = shiftedBackupRepo.importBackup(
                 rawJson = exported,
                 confirmOverwriteExisting = true,
-                isCorpusVerifiedComplete = syntheticVerifier,
+                completenessVerifier = syntheticVerifier,
             ) as BackupResult.Failure
             assertEquals(BackupErrorCode.FINGERPRINT_MISMATCH, mismatch.code)
             assertEquals(20_500L, shiftedRepo.getPlan()!!.endEpochDay)
@@ -230,7 +231,7 @@ class BackupRepositoryIntegrationTest {
             sourceRepo.replaceCorpus(syntheticCorpus())
             sourceRepo.savePlan(samplePlan(endEpochDay = 20_999L))
             sourceRepo.recordReading(1, 2, readEpochDay = 19_790L, recordedAtEpochMillis = 99L)
-            (LocalBackupRepository(sourceDb).exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
+            (LocalBackupRepository(sourceDb).exportBackup(completenessVerifier = syntheticVerifier) as BackupResult.Success).value
         } finally {
             sourceDb.close()
         }
@@ -249,7 +250,7 @@ class BackupRepositoryIntegrationTest {
         val failure = backupRepository.importBackup(
             rawJson = backupJson,
             confirmOverwriteExisting = true,
-            isCorpusVerifiedComplete = syntheticVerifier,
+            completenessVerifier = syntheticVerifier,
         ) as BackupResult.Failure
         assertEquals(BackupErrorCode.STORAGE_ERROR, failure.code)
 
@@ -289,7 +290,7 @@ class BackupRepositoryIntegrationTest {
             ),
         )
         val outOfBoundsEvent = backupRepository.exportBackup(
-            isCorpusVerifiedComplete = syntheticVerifier,
+            completenessVerifier = syntheticVerifier,
         ) as BackupResult.Failure
         assertEquals(BackupErrorCode.RANGE_OUT_OF_BOUNDS, outOfBoundsEvent.code)
 
@@ -305,7 +306,7 @@ class BackupRepositoryIntegrationTest {
             ),
         )
         val negativeEvent = backupRepository.exportBackup(
-            isCorpusVerifiedComplete = syntheticVerifier,
+            completenessVerifier = syntheticVerifier,
         ) as BackupResult.Failure
         assertEquals(BackupErrorCode.INVALID_VALUE, negativeEvent.code)
 
@@ -313,7 +314,7 @@ class BackupRepositoryIntegrationTest {
         dao.clearReadingEvents()
         dao.replaceCompletedRanges(listOf(CompletedRangeEntity(firstOrdinal = 0, lastOrdinal = 4)))
         val outOfBoundsRange = backupRepository.exportBackup(
-            isCorpusVerifiedComplete = syntheticVerifier,
+            completenessVerifier = syntheticVerifier,
         ) as BackupResult.Failure
         assertEquals(BackupErrorCode.RANGE_OUT_OF_BOUNDS, outOfBoundsRange.code)
     }
@@ -327,7 +328,7 @@ class BackupRepositoryIntegrationTest {
         readingRepository.recordReading(2, 3, readEpochDay = 19_785L, recordedAtEpochMillis = 100L)
         assertEquals(listOf(CompletedRangeEntity(0, 3)), readingRepository.getCompletedRanges())
 
-        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
+        val exported = (backupRepository.exportBackup(completenessVerifier = syntheticVerifier) as BackupResult.Success).value
         val decoded = (BackupJsonCodec.decode(exported) as BackupResult.Success).value
         assertEquals(2, decoded.readingEvents.size)
         assertEquals(0, decoded.readingEvents[0].firstOrdinal)
@@ -347,7 +348,7 @@ class BackupRepositoryIntegrationTest {
                 targetBackupRepo.importBackup(
                     rawJson = exported,
                     confirmOverwriteExisting = true,
-                    isCorpusVerifiedComplete = syntheticVerifier,
+                    completenessVerifier = syntheticVerifier,
                 ),
             )
 
