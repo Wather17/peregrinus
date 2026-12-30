@@ -1,0 +1,140 @@
+package org.peregrinus.app.data
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Local-first transactional repository for plan configuration, corpus metadata,
+ * normalized completion ranges, and reading history events.
+ */
+class ReadingRepository(
+    private val database: PeregrinusDatabase,
+) {
+    private val dao: PeregrinusDao = database.peregrinusDao()
+
+    fun observePlan(): Flow<ReadingPlanEntity?> = dao.observePlan()
+
+    suspend fun getPlan(): ReadingPlanEntity? = dao.getPlan()
+
+    fun observeCompletedRanges(): Flow<List<CompletedRangeEntity>> = dao.observeCompletedRanges()
+
+    suspend fun getCompletedRanges(): List<CompletedRangeEntity> = dao.getCompletedRanges()
+
+    fun observeReadingEvents(): Flow<List<ReadingEventEntity>> = dao.observeReadingEvents()
+
+    suspend fun getCorpusVerses(): List<CorpusVerseEntity> = dao.getAllCorpusVerses()
+
+    /**
+     * Saves or updates the active plan without modifying recorded reading progress.
+     */
+    suspend fun savePlan(plan: ReadingPlanEntity) {
+        require(plan.id == ReadingPlanEntity.SINGLETON_ID) { "Only singleton plan id=1 is supported" }
+        require(plan.endEpochDay >= plan.startEpochDay) { "endEpochDay must be >= startEpochDay" }
+        require(plan.readingDaysMask in 0..0x7F) { "readingDaysMask must be within 7-bit range" }
+        require(plan.wordsPerMinute > 0) { "wordsPerMinute must be positive" }
+        require(plan.dailyWordLimit > 0L) { "dailyWordLimit must be positive" }
+        require(plan.marginFraction in 0.0..0.9) { "marginFraction must be between 0.0 and 0.9" }
+        when (plan.scheduleMode) {
+            ReadingPlanEntity.SCHEDULE_MODE_WEEKLY -> {
+                require(plan.cyclePattern == null && plan.cycleAnchorEpochDay == null) {
+                    "WEEKLY mode must not define cyclic fields"
+                }
+            }
+            ReadingPlanEntity.SCHEDULE_MODE_CYCLIC -> {
+                val pattern = requireNotNull(plan.cyclePattern) { "CYCLIC mode requires cyclePattern" }
+                require(pattern.isNotEmpty() && pattern.all { it == '0' || it == '1' } && pattern.contains('1')) {
+                    "cyclePattern must contain only '0'/'1' with at least one reading day"
+                }
+                requireNotNull(plan.cycleAnchorEpochDay) { "CYCLIC mode requires cycleAnchorEpochDay" }
+            }
+            else -> throw IllegalArgumentException("Unsupported scheduleMode: ${plan.scheduleMode}")
+        }
+        dao.upsertPlan(plan)
+    }
+
+    /**
+     * Atomically validates and replaces corpus metadata without storing biblical text.
+     */
+    suspend fun replaceCorpus(verses: List<CorpusVerseEntity>) {
+        require(verses.isNotEmpty()) { "corpus must not be empty" }
+        for ((index, verse) in verses.withIndex()) {
+            require(verse.ordinal == index) { "corpus ordinals must be contiguous starting at 0" }
+            require(verse.bookId.isNotBlank()) { "bookId must not be blank" }
+            require(verse.bookOrder in 1..66) { "bookOrder must be between 1 and 66" }
+            require(verse.chapter > 0 && verse.verse > 0) { "chapter and verse must be positive" }
+            require(verse.wordCount > 0) { "wordCount must be positive" }
+        }
+        database.withTransaction {
+            dao.replaceCorpus(verses)
+        }
+    }
+
+    /**
+     * Records a reading event (including retroactive dates) and rebuilds normalized ranges
+     * atomically so duplicates never double-count.
+     */
+    suspend fun recordReading(
+        firstOrdinal: Int,
+        lastOrdinal: Int,
+        readEpochDay: Long,
+        recordedAtEpochMillis: Long,
+    ): Long {
+        val range = OrdinalRange(firstOrdinal, lastOrdinal)
+        return database.withTransaction {
+            val corpusCount = dao.getCorpusVerseCount()
+            if (corpusCount > 0) {
+                require(range.lastOrdinal < corpusCount) {
+                    "Range exceeds loaded corpus size ($corpusCount)"
+                }
+            }
+            val eventId = dao.insertReadingEvent(
+                ReadingEventEntity(
+                    firstOrdinal = range.firstOrdinal,
+                    lastOrdinal = range.lastOrdinal,
+                    readEpochDay = readEpochDay,
+                    recordedAtEpochMillis = recordedAtEpochMillis,
+                    reverted = false,
+                ),
+            )
+            rebuildCompletedRangesLocked()
+            eventId
+        }
+    }
+
+    /**
+     * Marks a specific reading event as reverted and recomputes normalized ranges atomically.
+     * Returns true if the event was active and reverted; false if missing or already reverted.
+     */
+    suspend fun undoEvent(eventId: Long): Boolean = database.withTransaction {
+        val updated = dao.markEventReverted(eventId)
+        if (updated == 0) {
+            false
+        } else {
+            rebuildCompletedRangesLocked()
+            true
+        }
+    }
+
+    /**
+     * Reverts the most recent active reading event atomically.
+     */
+    suspend fun undoLastEvent(): Boolean = database.withTransaction {
+        val latest = dao.getLatestActiveEvent() ?: return@withTransaction false
+        dao.markEventReverted(latest.id)
+        rebuildCompletedRangesLocked()
+        true
+    }
+
+    private suspend fun rebuildCompletedRangesLocked() {
+        val activeRanges = dao.getActiveReadingEvents().map {
+            OrdinalRange(it.firstOrdinal, it.lastOrdinal)
+        }
+        val normalized = RangeNormalizer.normalize(activeRanges).map {
+            CompletedRangeEntity(
+                firstOrdinal = it.firstOrdinal,
+                lastOrdinal = it.lastOrdinal,
+            )
+        }
+        dao.replaceCompletedRanges(normalized)
+    }
+}
