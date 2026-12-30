@@ -25,15 +25,25 @@ Este documento descreve a parte desacoplada da issue #7 (`feature/today`), prepa
 - **Não inflar progresso:** `TodayLogic.validateManualReading` calcula `newlyReadWords` e `alreadyReadWords` contra os intervalos já normalizados; leituras totalmente duplicadas informam que o progresso não foi alterado.
 - **Desfazer:** `TodayUndoBanner` carrega `eventId` compatível com `ReadingRepository.undoEvent(eventId: Long): Boolean` (PR #17).
 
-## Plano de integração após #16 (#4), #17 (#5) e #19 (#6)
+## Adapter real e rota Compose (após PR #16, #17 e #19)
 
-Não há persistência nem motor de planejamento reimplementados neste PR. Pendente para fechar #7:
+- `TodayPlanPresenter`: reutiliza diretamente `AdaptivePlanner.plan(..., schedule = plan.schedule, ...)` e `AdaptivePlanner.normalize(...)` sem duplicar lógica:
+  - Respeita `plan.startEpochDay`: se `todayEpochDay < plan.startEpochDay`, não emite recomendações antes do início (exibe `REST_DAY` com próxima data válida em `[start, end]`, ou `NO_READING_DAYS` se a janela futura não tiver dias válidos).
+  - Suporta calendário semanal e cíclico **12×36** exato, múltiplas faixas não contíguas por data, folga (`REST_DAY`), prazo vencido (`DEADLINE_PASSED` com recálculo discreto), `OVER_LIMIT` (distinguindo `minimumDailyWordLimit` sem prazo enganoso de `suggestedEndEpochDay`) e `COMPLETE`.
+- `TodayRepositoryBridge`:
+  - Combina reativamente `ReadingRepository.observePlan()`, `observeCompletedRanges()`, `observeReadingEvents()` e `UserPreferencesStore.preferences` (`showEstimatedTime`), convertendo `ReadingPlanEntity` via `toPlanConfiguration()` (`#19`).
+  - `recordSegment` e `recordManualReading` validam limites, datas futuras proibidas e não duplicam registros (`AlreadyRead` não insere nova linha em `reading_events`).
+  - `undoEvent(eventId)` delega a `ReadingRepository.undoEvent(eventId)` e recomputa o plano automaticamente.
+  - **Fail-closed temporário até PR #20:** `DEFAULT_CORPUS_VERIFIED_COMPLETE = { false }` (não referencia `CorpusCompletenessVerifier` porque o PR #20 ainda está em gate Cloud).
+- `TodayRoute(repository, preferencesStore, ...)`: rota Compose reutilizável com proteção contra double-submit, `draftRevision` contra corrida entre digitação e salvamento assíncrono e preservação de `CancellationException`.
 
-1. Criar `ViewModel` que combine `ReadingRepository` (`getCorpusVerses`, `observePlan`, `observeCompletedRanges`, `observeReadingEvents`, `recordReading`, `undoEvent`), `UserPreferencesStore` (`showEstimatedTime`) e `AdaptivePlanner` (`#16`).
-2. Adaptar `TodayRecommendedSegment` diretamente de `PlannedReading` preservando múltiplas faixas por data.
-3. Ligar `TodayScreen` na navegação de `MainActivity.kt`, adicionar testes Compose/Robolectric (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`) e linkar `docs/today.md` em `docs/README.md`.
+Pendente após merge do PR #20 (`#8`) e desbloqueio de `#3`:
+
+1. Substituir `DEFAULT_CORPUS_VERIFIED_COMPLETE` pelo `CorpusCompletenessVerifier` / `UnverifiedCorpusCompletenessVerifier` do PR #20.
+2. Conectar `TodayRoute(repository = container.readingRepository, preferencesStore = container.userPreferencesStore)` na aba **Hoje** de `MainActivity.kt` e linkar `docs/today.md` em `docs/README.md`.
+3. Quando `#3` for resolvida com fonte ARA autorizada, injetar o verificador real no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/today/TodayLogicTest.kt` executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- Compilação Compose de `TodayScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`TodayLogicTest` e `TodayPlanPresenterTest`, além das suítes de `#4`/`#6`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
+- `TodayRepositoryIntegrationTest` (Robolectric/Room/DataStore), compilação Compose de `TodayRoute.kt` / `TodayScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
