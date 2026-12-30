@@ -44,19 +44,16 @@ Exemplo com âncora `2024-03-04`:
 - Cíclico (`ReadingSchedule.Cyclic` e `ReadingSchedule.shift12x36`) usa exatamente `schedule.isReadingDay(date.toEpochDay())` em **agendamento ativo, dias de folga, prazo vencido (`DEADLINE_PASSED`), `NO_READING_DAYS` e sugestão de prazo viável (`suggestedEndDate`)**, sem aproximação semanal e preservando simetria antes e depois da data-âncora.
 - `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.5`) já está habilitado em `main` (`6325b26`). `IsoEpochDate` é preservado por compatibilidade e possui teste direto de paridade com `java.time.LocalDate`.
 
-## Alinhamento e pendências após PR #17 (#5)
+## Integração com persistência e navegação (concluída após PR #17)
 
-Os campos de `PlanConfiguration` correspondem diretamente aos de `ReadingPlanEntity` (PR #17, ainda não integrado em `main`):
-
-- `startEpochDay`, `endEpochDay`, `scheduleMode`, `readingDaysMask`, `cyclePattern`, `cycleAnchorEpochDay`, `wordsPerMinute`, `dailyWordLimit`, `marginFraction`.
-
-Pendente para fechar #6 após merge do PR #17 (#5):
-
-1. Ligar `PlanConfigScreen` a um `ViewModel` conectado a `ReadingRepository.observePlan()` / `savePlan()` (sem tocar `completed_ranges` ou `reading_events`).
-2. Integrar `PlanConfigScreen` na navegação de `MainActivity.kt` e adicionar testes Compose/Robolectric (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`).
-3. Adicionar link para `docs/plan-schedule.md` em `docs/README.md` (mantido fora agora para evitar conflito com PR #17).
+- `PeregrinusContainer`: instância única por processo de `PeregrinusDatabase`, `ReadingRepository` e `UserPreferencesStore`, compartilhável com as futuras telas **Hoje** (`#7`) e **Progresso** (`#8`) sem criar cópias por tela.
+- `PlanPersistenceMapper`: conversão bidirecional exata entre `PlanConfiguration` e `ReadingPlanEntity` (`WEEKLY` com `cyclePattern = null` e `cycleAnchorEpochDay = null`; `CYCLIC` com `readingDaysMask = 0`, `cyclePattern` `'0'/'1'` e `cycleAnchorEpochDay`).
+- `PlanConfigStateHolder`: controlador de estado puro que hidrata o plano salvo, preserva rascunhos não salvos durante emissões do banco, rejeita entradas inválidas antes de chamar `savePlan` e mantém `savedConfig` intacto em erro de validação ou persistência.
+- `PlanRepositoryBridge`: conecta a aba **Plano** a `ReadingRepository.observePlan()`, `getCorpusVerses().isNotEmpty()` e `savePlan()` (que altera apenas `reading_plans`, preservando `completed_ranges` e `reading_events`), além de `UserPreferencesStore` (`themeMode` e `showEstimatedTime`).
+- `MainActivity`: integra **exclusivamente** a aba **Plano** e aplica `ThemeMode` em `PeregrinusTheme`; as abas **Hoje** e **Progresso** permanecem preservadas para `#7` e `#8`.
+- **No-corpus honesto:** sem dataset importado, `corpusLoaded = false` e a tela exibe aviso explícito sem simular progresso ou dados ARA.
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit em `ReadingScheduleTest.kt` e `AdaptivePlannerScheduleTest.kt` (além de `AdaptivePlannerTest.kt`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados (zero rede/Gradle).
-- `PlanConfigScreen.kt` (Compose Material 3), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central para KSP `2.2.21-2.0.4`).
+- Testes puros Kotlin/JUnit (`AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest` e `PlanConfigStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados (zero rede/Gradle).
+- `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android de `MainActivity.kt` / `PlanConfigScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central para KSP `2.2.21-2.0.4`).

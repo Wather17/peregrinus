@@ -16,8 +16,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -37,9 +39,7 @@ private val WEEKDAY_LABELS = listOf(
 
 /**
  * Stateless, accessible Material 3 form for configuring plan dates, weekly or cyclic (including 12x36)
- * schedules, reading speed, daily word limit, and reserve margin.
- *
- * Intentionally decoupled from Room/ViewModel/MainActivity until PR #16 (#4) and PR #17 (#5) are merged.
+ * schedules, reading speed, daily word limit, reserve margin, and local display preferences.
  */
 @Composable
 fun PlanConfigScreen(
@@ -56,6 +56,9 @@ fun PlanConfigScreen(
     onMarginPercentChange: (String) -> Unit,
     onSaveClick: () -> Unit,
     modifier: Modifier = Modifier,
+    preferences: PlanPreferencesUiState = PlanPreferencesUiState(),
+    onThemeModeChange: (PlanThemeOption) -> Unit = {},
+    onShowEstimatedTimeChange: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -235,6 +238,53 @@ fun PlanConfigScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Salvar plano")
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Preferências",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "Tema",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PlanThemeOption.entries.forEach { option ->
+                        ModeButton(
+                            label = option.label,
+                            selected = preferences.themeMode == option,
+                            onClick = { onThemeModeChange(option) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Mostrar tempo estimado",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = preferences.showEstimatedTime,
+                        onCheckedChange = onShowEstimatedTimeChange,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Mostrar tempo estimado ${if (preferences.showEstimatedTime) "ativado" else "desativado"}"
+                        },
+                    )
+                }
+            }
         }
     }
 }

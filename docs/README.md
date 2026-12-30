@@ -5,3 +5,4 @@ Use este índice para ligar guias de uso, decisões e casos de borda do projeto.
 - [Configurar o ambiente Android](android-setup.md): Java, Android SDK, Gradle e validações locais.
 - [Persistência local](persistence.md): schema Room v1, normalização, desfazer, migrações e DataStore.
 - [Gerador local de contagens por versículo](corpus-generator.md): contrato, manifesto de limites, uso offline e fixture exclusivamente sintética.
+- [Configuração do plano e escala 12×36](plan-schedule.md): recorrência semanal e cíclica 12×36, integração com `AdaptivePlanner`, persistência Room/DataStore e navegação da aba Plano.

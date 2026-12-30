@@ -28,6 +28,12 @@ class PeregrinusAppTest {
 
         composeRule.onNodeWithText("Plano").performClick()
 
-        composeRule.onNodeWithText("Plano selecionado").assertExists()
+        composeRule.onNodeWithText("Configuração do plano").assertExists()
+        composeRule.onNodeWithText("Salvar plano").assertExists()
+        composeRule.onNodeWithText("Preferências").assertExists()
+        composeRule.onNodeWithText(
+            "Nenhum dataset de leitura carregado",
+            substring = true,
+        ).assertExists()
     }
 }
