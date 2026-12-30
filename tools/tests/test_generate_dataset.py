@@ -21,6 +21,22 @@ def fixture_data():
 
 
 class GenerateDatasetTests(unittest.TestCase):
+    def test_schema_book_ids_match_all_generated_books(self):
+        schema = json.loads((ROOT.parent / "corpus_schema.json").read_text(encoding="utf-8"))
+        book_schema = schema["properties"]["books"]
+        item_schema = book_schema["items"]
+        allowed_ids = item_schema["properties"]["book_id"]["enum"]
+        source, manifest = fixture_data()
+        result = generate_dataset.build_dataset(source, manifest)
+
+        self.assertEqual(list(generate_dataset.BOOK_IDS), allowed_ids)
+        self.assertEqual(66, book_schema["minItems"])
+        self.assertEqual(66, book_schema["maxItems"])
+        self.assertEqual(allowed_ids, [book["book_id"] for book in result["books"]])
+        self.assertEqual(list(range(1, 67)), [book["canonical_order"] for book in result["books"]])
+        for book in result["books"]:
+            self.assertIn(book["book_id"], allowed_ids)
+
     def test_builds_all_66_books_in_canonical_order_and_full_coverage(self):
         source, manifest = fixture_data()
         result = generate_dataset.build_dataset(source, manifest)
