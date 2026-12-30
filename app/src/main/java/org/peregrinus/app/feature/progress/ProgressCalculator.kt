@@ -106,9 +106,10 @@ sealed interface CompletionEstimate {
 
     data class Estimated(
         val averageWordsPerActiveDay: Double,
+        val averageWordsPerCalendarDay: Double,
         val activeDaysInWindow: Int,
         val windowDays: Int,
-        val remainingDaysEstimate: Long,
+        val remainingCalendarDaysEstimate: Long,
         val estimatedCompletionEpochDay: Long,
     ) : CompletionEstimate
 }
@@ -144,6 +145,8 @@ sealed interface ProgressSnapshot {
  *   (readEpochDay, then recordedAtEpochMillis, then id) so duplicates/overlaps never inflate pace.
  * - Minimum history: requires at least [minimumActiveDays] (default 3) distinct reading days
  *   inside the window with newly credited words. Otherwise returns InsufficientHistory.
+ * - Calendar completion dates use unique words over the full trailing window, including inactive
+ *   days, so active-day counts are never mistaken for elapsed calendar days.
  */
 object ProgressCalculator {
     const val DEFAULT_PACE_WINDOW_DAYS: Int = 30
@@ -382,13 +385,15 @@ object ProgressCalculator {
 
         val windowWords = uniqueWordsByDay.values.sum()
         val averagePerActiveDay = windowWords.toDouble() / activeDaysInWindow.toDouble()
-        val remainingDays = ceil(remainingWords.toDouble() / averagePerActiveDay).toLong()
+        val averagePerCalendarDay = windowWords.toDouble() / windowDays.toDouble()
+        val remainingCalendarDays = ceil(remainingWords.toDouble() / averagePerCalendarDay).toLong()
         return CompletionEstimate.Estimated(
             averageWordsPerActiveDay = averagePerActiveDay,
+            averageWordsPerCalendarDay = averagePerCalendarDay,
             activeDaysInWindow = activeDaysInWindow,
             windowDays = windowDays,
-            remainingDaysEstimate = remainingDays,
-            estimatedCompletionEpochDay = todayEpochDay + remainingDays,
+            remainingCalendarDaysEstimate = remainingCalendarDays,
+            estimatedCompletionEpochDay = todayEpochDay + remainingCalendarDays,
         )
     }
 

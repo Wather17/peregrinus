@@ -3,6 +3,8 @@ package org.peregrinus.app.feature.progress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.ReadingEventEntity
@@ -69,27 +71,31 @@ object ProgressRepositoryBridge {
         completenessVerifier: CorpusCompletenessVerifier = UnverifiedCorpusCompletenessVerifier,
         paceWindowDays: Int = ProgressCalculator.DEFAULT_PACE_WINDOW_DAYS,
         minimumActiveDays: Int = ProgressCalculator.DEFAULT_MINIMUM_ACTIVE_DAYS,
-    ): Flow<ProgressSnapshot> =
-        repository.observeReadingEvents()
-            .map { events ->
-                computeSnapshot(
-                    repository = repository,
-                    events = events,
-                    todayEpochDay = todayEpochDay(),
-                    completenessVerifier = completenessVerifier,
-                    paceWindowDays = paceWindowDays,
-                    minimumActiveDays = minimumActiveDays,
-                )
-            }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(
-                    ProgressSnapshot.Unavailable(
-                        reason = "Não foi possível carregar o progresso local: ${error.message ?: "erro de leitura"}.",
-                        availability = CorpusAvailability.INCOMPLETE,
-                    ),
-                )
-            }
+    ): Flow<ProgressSnapshot> = flow {
+        // Construct the Room Flow inside collection: Room may throw synchronously here
+        // when its database has already closed, before an outer Flow.catch can attach.
+        emitAll(
+            repository.observeReadingEvents()
+                .map { events ->
+                    computeSnapshot(
+                        repository = repository,
+                        events = events,
+                        todayEpochDay = todayEpochDay(),
+                        completenessVerifier = completenessVerifier,
+                        paceWindowDays = paceWindowDays,
+                        minimumActiveDays = minimumActiveDays,
+                    )
+                },
+        )
+    }.catch { error ->
+        if (error is CancellationException) throw error
+        emit(
+            ProgressSnapshot.Unavailable(
+                reason = "Não foi possível carregar o progresso local: ${error.message ?: "erro de leitura"}.",
+                availability = CorpusAvailability.INCOMPLETE,
+            ),
+        )
+    }
 
     private suspend fun computeSnapshot(
         repository: ReadingRepository,

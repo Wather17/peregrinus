@@ -29,7 +29,7 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 - **Janela móvel:** `[todayEpochDay - (windowDays - 1), todayEpochDay]`, padrão `30` dias.
 - **Deduplicação na estimativa:** cada ordinal lido é creditado uma única vez à **primeira** data ativa cronológica (`readEpochDay`, `recordedAtEpochMillis`, `id`). Assim, registros duplicados em outro dia não inflam o ritmo nem criam dias ativos artificiais.
 - **Mínimo de histórico:** exige pelo menos `3` dias distintos com novas palavras dentro da janela (`DEFAULT_MINIMUM_ACTIVE_DAYS = 3`). Abaixo disso, retorna `CompletionEstimate.InsufficientHistory` com a contagem exata de dias disponíveis.
-- **Cálculo:** `averageWordsPerActiveDay = windowUniqueWords / activeDaysInWindow`; `remainingDaysEstimate = ceil(remainingWords / averageWordsPerActiveDay)`; `estimatedCompletionEpochDay = todayEpochDay + remainingDaysEstimate`.
+- **Cálculo:** o ritmo ativo para contextualizar leituras é `averageWordsPerActiveDay = windowUniqueWords / activeDaysInWindow`. A previsão de data usa dias corridos: `averageWordsPerCalendarDay = windowUniqueWords / windowDays`; `remainingCalendarDaysEstimate = ceil(remainingWords / averageWordsPerCalendarDay)`; `estimatedCompletionEpochDay = todayEpochDay + remainingCalendarDaysEstimate`. Isso evita tratar dias ativos como dias consecutivos do calendário.
 - **Concluído:** quando `remainingWords == 0`, retorna `CompletionEstimate.Complete`.
 
 ## Adapter real e rota Compose (após PR #16 e PR #17)

@@ -167,7 +167,7 @@ class ProgressCalculatorTest {
         val events = listOf(
             // Outside 30-day window -> excluded from pace window!
             ProgressReadingEvent(1L, 0, 0, readEpochDay = today - 40, recordedAtEpochMillis = (today - 40) * millisPerDay),
-            // Inside window: day -10 (20w), day -5 (30w), day -1 (40w) => 90w / 3 days = 30w/day; remaining = 100w => ceil(100/30) = 4 days
+            // Inside window: day -10 (20w), day -5 (30w), day -1 (40w) => 90w across 30 calendar days.
             ProgressReadingEvent(2L, 1, 1, readEpochDay = today - 10, recordedAtEpochMillis = (today - 10) * millisPerDay),
             ProgressReadingEvent(3L, 2, 2, readEpochDay = today - 5, recordedAtEpochMillis = (today - 5) * millisPerDay),
             ProgressReadingEvent(4L, 3, 3, readEpochDay = today - 1, recordedAtEpochMillis = (today - 1) * millisPerDay),
@@ -180,9 +180,10 @@ class ProgressCalculatorTest {
         assertEquals(3, estimate.activeDaysInWindow)
         assertEquals(30, estimate.windowDays)
         assertEquals(30.0, estimate.averageWordsPerActiveDay, 1e-9)
-        assertEquals(4L, estimate.remainingDaysEstimate)
-        assertEquals(today + 4L, estimate.estimatedCompletionEpochDay)
-        assertEquals("2024-03-14", ProgressCalculator.formatIsoEpochDay(estimate.estimatedCompletionEpochDay))
+        assertEquals(3.0, estimate.averageWordsPerCalendarDay, 1e-9)
+        assertEquals(34L, estimate.remainingCalendarDaysEstimate)
+        assertEquals(today + 34L, estimate.estimatedCompletionEpochDay)
+        assertEquals("2024-04-13", ProgressCalculator.formatIsoEpochDay(estimate.estimatedCompletionEpochDay))
 
         // Complete plan returns CompletionEstimate.Complete and 100%.
         val complete = ProgressCalculator.calculate(
@@ -212,6 +213,8 @@ class ProgressCalculatorTest {
         assertEquals(3, estimate.activeDaysInWindow)
         // 30w (day -5) + 30w (day -3) + 40w (day -1) = 100w / 3 active days
         assertEquals(100.0 / 3.0, estimate.averageWordsPerActiveDay, 1e-9)
-        assertEquals(3L, estimate.remainingDaysEstimate)
+        assertEquals(30, estimate.windowDays)
+        assertEquals(100.0 / 30.0, estimate.averageWordsPerCalendarDay, 1e-9)
+        assertEquals(30L, estimate.remainingCalendarDaysEstimate)
     }
 }

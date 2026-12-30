@@ -150,13 +150,14 @@ private fun EstimateCard(estimate: CompletionEstimate) {
                 }
                 is CompletionEstimate.Estimated -> {
                     val avgText = formatOneDecimal(estimate.averageWordsPerActiveDay)
+                    val calendarAvgText = formatOneDecimal(estimate.averageWordsPerCalendarDay)
                     val dateText = ProgressCalculator.formatIsoEpochDay(estimate.estimatedCompletionEpochDay)
                     Text(
-                        text = "Previsão: $dateText (~${estimate.remainingDaysEstimate} dias no ritmo recente de $avgText palavras por dia ativo).",
+                        text = "Previsão: $dateText (~${estimate.remainingCalendarDaysEstimate} dias corridos, pela média recente de $calendarAvgText palavras por dia).",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Baseada em ${estimate.activeDaysInWindow} dias ativos nos últimos ${estimate.windowDays} dias.",
+                        text = "Janela: ${estimate.activeDaysInWindow} dias ativos nos últimos ${estimate.windowDays} dias; ritmo nos dias ativos: $avgText palavras por dia.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
