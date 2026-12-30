@@ -429,7 +429,14 @@ class MvpJourneyTest {
             corpusComplete = true,
             recommendedEpochDay = 19_786L,
             recommendedSegments = listOf(
-                TodayRecommendedSegment(0, 0, "synthetic_a 1:1", 100L, completed = false, epochDay = 19_786L),
+                TodayRecommendedSegment(
+                    epochDay = 19_786L,
+                    firstOrdinal = 0,
+                    lastOrdinal = 0,
+                    words = 100L,
+                    label = "synthetic_a 1:1",
+                    completed = false,
+                ),
             ),
             wordsPerMinute = 200,
             showEstimatedTime = true,

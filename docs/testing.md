@@ -9,9 +9,17 @@ Este documento registra o estado honesto dos testes da issue `#10`, separando o 
 | Suíte | Escopo | Status no AGY Remote | Gate responsável |
 | :--- | :--- | :--- | :--- |
 | `AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest`, `PlanConfigStateHolderTest`, `ProgressCalculatorTest`, `TodayLogicTest`, `TodayPlanPresenterTest`, `RangeNormalizerTest` | Regras puras de planejamento, calendário 12×36, progresso ponderado, hoje e normalização | **Executado** (Kotlin `1.9.22` + JUnit `4.13.2` pré-instalados, sem rede/Gradle) | Local / Codex Cloud |
-| `MvpJourneyTest` (`app/src/test/java/org/peregrinus/app/journey/`) | Jornada integrada Compose/Robolectric com rotas e repositórios reais, Room/DataStore em arquivo (reopen offline), no-corpus padrão, recálculo, progresso ponderado, `DEADLINE_PASSED`/`COMPLETE`, **export/import via `LocalBackupRepository` + `BackupStreamIo` + rollback**, tema escuro, `fontScale = 1.5f` e rótulos semânticos | **Preparado — NOT RUN** (Maven Central `HTTP/2 429` no AGY Remote; sem jars Android/Robolectric/Compose locais) | Codex Cloud / GitHub Actions |
-| `PeregrinusAppTest`, `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `ProgressRepositoryIntegrationTest`, `ReadingRepositoryIntegrationTest`, `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest` | Testes existentes Room/DataStore/Compose/Backup | Validados em `main` (`47a893b`) pelo Codex Cloud (`124/124`); **NOT RUN** no AGY Remote | Codex Cloud / GitHub Actions |
+| `MvpJourneyTest` (`app/src/test/java/org/peregrinus/app/journey/`) | Jornada integrada Compose/Robolectric com rotas e repositórios reais, Room/DataStore em arquivo (reopen offline), no-corpus padrão, recálculo, progresso ponderado, `DEADLINE_PASSED`/`COMPLETE`, **export/import via `LocalBackupRepository` + `BackupStreamIo` + rollback**, tema escuro, `fontScale = 1.5f` e rótulos semânticos | **Executado no Codex Cloud: 6/6 passaram** (incluídos na suíte Android com 130/130 testes totais); instrumentação não executada | Codex Cloud / GitHub Actions |
+| `PeregrinusAppTest`, `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `ProgressRepositoryIntegrationTest`, `ReadingRepositoryIntegrationTest`, `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest` | Testes existentes Room/DataStore/Compose/Backup | **Executados no Codex Cloud: passaram**; conjunto anterior em `main` (`47a893b`) tinha 124/124, agora a suíte total com `MvpJourneyTest` teve 130/130 | Codex Cloud / GitHub Actions |
 | Instrumentação (`connectedDebugAndroidTest` / `adb`) | Dispositivo real / emulador Android | **Não executado** (sem emulador no AGY Remote nem no Cloud; sem uso de dispositivo pessoal/Acer) | Validação manual futura |
+
+## Gate do PR #23 no Codex Cloud
+
+- `python3 -m unittest discover -s tools/tests`: **10/10 passou**.
+- `:app:testDebugUnitTest`: **130 testes, 0 falhas, 0 erros**, incluindo `MvpJourneyTest` (**6/6**).
+- `:app:lintDebug` e `:app:assembleDebug`: passaram.
+- APK gerado como `app-debug-unsigned.apk`; `unzip -t` passou e `apksigner verify` confirmou que não tem assinatura. Nenhuma chave de debug foi criada.
+- `adb`/platform-tools não está disponível/aceito neste runner. Não foram executados testes instrumentados, validação física, TalkBack real ou SAF nativo.
 
 ## O que `MvpJourneyTest` cobre (sem alterar código de produção)
 
