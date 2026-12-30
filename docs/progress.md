@@ -41,15 +41,13 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
   - Verificadores/fakes que retornam `true` são permitidos **exclusivamente em testes sintéticos** via injeção explícita (`completenessVerifier`).
   - Reusável pelas telas **Hoje** (`#7`) e **Plano** (`#6`) após merge.
   - Falhas de leitura/banco são convertidas em `Unavailable(INCOMPLETE)` honesto.
-- `ProgressRoute(repository = ...)`: rota Compose reutilizável que recebe `ReadingRepository` por parâmetro (pronta para `PeregrinusContainer.readingRepository` após merge do PR #19), usa `LocalDate.now().toEpochDay()` e `UnverifiedCorpusCompletenessVerifier` por padrão.
+- `ProgressRoute(repository = ...)`: conectada na aba **Progresso** de `MainActivity.kt` usando o `PeregrinusContainer.readingRepository` compartilhado (preservando **Plano** e o placeholder de **Hoje** para `#7`), com `LocalDate.now().toEpochDay()` e `UnverifiedCorpusCompletenessVerifier` por padrão.
 
-Pendente após merge do PR #19 (`#6`) e desbloqueio da issue `#3`:
+Pendente apenas após desbloqueio da issue `#3`:
 
-1. Conectar `ProgressRoute(repository = container.readingRepository)` na aba **Progresso** de `MainActivity.kt`.
-2. Linkar `docs/progress.md` em `docs/README.md` (mantido fora agora para evitar conflito com PR #19).
-3. Quando a issue `#3` for resolvida pelo mantenedor com fonte ARA autorizada, implementar o `CorpusCompletenessVerifier` real (conferindo manifesto e proveniência verificados) e injetá-lo no composition root (`PeregrinusContainer`).
+1. Quando a issue `#3` for resolvida pelo mantenedor com fonte ARA autorizada, implementar o `CorpusCompletenessVerifier` real (conferindo manifesto e proveniência verificados) e injetá-lo no composition root (`PeregrinusContainer`).
 
 ## Estado da validação
 
 - Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/progress/ProgressCalculatorTest.kt` executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `ProgressRepositoryIntegrationTest` (Robolectric/Room), compilação Compose de `ProgressRoute.kt` / `ProgressScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- `ProgressRepositoryIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android de `MainActivity.kt` / `ProgressRoute.kt` / `ProgressScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).

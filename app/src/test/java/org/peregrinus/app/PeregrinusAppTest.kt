@@ -1,6 +1,7 @@
 package org.peregrinus.app
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInput
@@ -14,11 +15,14 @@ import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.PeregrinusDatabase
+import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.feature.plan.PlanConfigScreen
 import org.peregrinus.app.feature.plan.PlanConfigStateHolder
 import org.peregrinus.app.feature.plan.PlanPreferencesUiState
 import org.peregrinus.app.feature.plan.PlanRepositoryBridge
+import org.peregrinus.app.feature.progress.ProgressRoute
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -109,6 +113,53 @@ class PeregrinusAppTest {
             composeRule.onNodeWithText("Salvar plano").performClick()
             composeRule.onNodeWithText("Corrija os campos", substring = true).assertExists()
             assertEquals(saved, runBlocking { PlanRepositoryBridge.observePlanConfigurations(repository).first() })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun selectingProgressShowsUnavailableStateWithoutFakePercentage() {
+        composeRule.setContent { PeregrinusApp() }
+
+        composeRule.onNodeWithText("Progresso").performClick()
+
+        composeRule.onNodeWithText("Progresso indisponível").assertExists()
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun progressRouteWithUnverifiedCorpusRemainsFailClosed() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repository = ReadingRepository(db)
+        try {
+            runBlocking {
+                val syntheticBooks = (1..66).map { order ->
+                    CorpusVerseEntity(
+                        ordinal = order - 1,
+                        bookId = "synthetic_$order",
+                        bookOrder = order,
+                        chapter = 1,
+                        verse = 1,
+                        wordCount = 10,
+                    )
+                }
+                repository.replaceCorpus(syntheticBooks)
+                repository.recordReading(0, 10, readEpochDay = 19_792L, recordedAtEpochMillis = 1_000L)
+            }
+
+            composeRule.setContent { ProgressRoute(repository = repository) }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("issue #3", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("Progresso indisponível").assertExists()
+            composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
         } finally {
             db.close()
         }
