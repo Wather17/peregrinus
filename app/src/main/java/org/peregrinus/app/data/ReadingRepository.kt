@@ -82,10 +82,9 @@ class ReadingRepository(
         val range = OrdinalRange(firstOrdinal, lastOrdinal)
         return database.withTransaction {
             val corpusCount = dao.getCorpusVerseCount()
-            if (corpusCount > 0) {
-                require(range.lastOrdinal < corpusCount) {
-                    "Range exceeds loaded corpus size ($corpusCount)"
-                }
+            require(corpusCount > 0) { "A corpus must be loaded before recording reading progress" }
+            require(range.lastOrdinal < corpusCount) {
+                "Range exceeds loaded corpus size ($corpusCount)"
             }
             val eventId = dao.insertReadingEvent(
                 ReadingEventEntity(

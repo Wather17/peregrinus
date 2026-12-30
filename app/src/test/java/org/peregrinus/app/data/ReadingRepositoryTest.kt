@@ -1,6 +1,7 @@
 package org.peregrinus.app.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope
@@ -115,6 +116,95 @@ class ReadingRepositoryTest {
         assertTrue(failed)
         assertEquals(listOf(CompletedRangeEntity(0, 0)), repository.getCompletedRanges())
         assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun readingIsRejectedUntilCorpusIsLoaded() = runBlocking {
+        var failed = false
+        try {
+            repository.recordReading(0, 0, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertEquals(emptyList<CompletedRangeEntity>(), repository.getCompletedRanges())
+        assertTrue(repository.observeReadingEvents().first().isEmpty())
+    }
+
+    @Test
+    fun nonContiguousCorpusReplacementIsRejectedWithoutChangingStoredData() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        repository.recordReading(0, 1, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        val nonContiguousCorpus = syntheticCorpus().mapIndexed { index, verse ->
+            if (index == 2) verse.copy(ordinal = 3) else verse
+        }
+
+        var failed = false
+        try {
+            repository.replaceCorpus(nonContiguousCorpus)
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(listOf(CompletedRangeEntity(0, 1)), repository.getCompletedRanges())
+    }
+
+    @Test
+    fun corpusInsertConstraintFailureRollsBackDeleteAndKeepsProgress() = runBlocking {
+        repository.replaceCorpus(syntheticCorpus())
+        repository.recordReading(0, 1, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+        val duplicateReference = syntheticCorpus().toMutableList().apply {
+            this[1] = this[1].copy(verse = this[0].verse)
+        }
+
+        var failed = false
+        try {
+            repository.replaceCorpus(duplicateReference)
+        } catch (_: SQLiteConstraintException) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertEquals(syntheticCorpus(), repository.getCorpusVerses())
+        assertEquals(listOf(CompletedRangeEntity(0, 1)), repository.getCompletedRanges())
+        assertEquals(1, repository.observeReadingEvents().first().size)
+    }
+
+    @Test
+    fun planCorpusAndProgressSurviveDatabaseCloseAndReopen() = runBlocking {
+        val databaseName = "peregrinus-reopen-${System.nanoTime()}.db"
+        val expectedCorpus = syntheticCorpus()
+        try {
+            val firstDatabase = Room.databaseBuilder(context, PeregrinusDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val firstRepository = ReadingRepository(firstDatabase)
+                firstRepository.replaceCorpus(expectedCorpus)
+                firstRepository.savePlan(validWeeklyPlan())
+                firstRepository.recordReading(1, 2, readEpochDay = 19910L, recordedAtEpochMillis = 10L)
+            } finally {
+                firstDatabase.close()
+            }
+
+            val reopenedDatabase = Room.databaseBuilder(context, PeregrinusDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val reopenedRepository = ReadingRepository(reopenedDatabase)
+                assertEquals(expectedCorpus, reopenedRepository.getCorpusVerses())
+                assertEquals(validWeeklyPlan(), reopenedRepository.getPlan())
+                assertEquals(listOf(CompletedRangeEntity(1, 2)), reopenedRepository.getCompletedRanges())
+                assertEquals(1, reopenedRepository.observeReadingEvents().first().size)
+            } finally {
+                reopenedDatabase.close()
+            }
+        } finally {
+            context.deleteDatabase(databaseName)
+        }
     }
 
     @Test
