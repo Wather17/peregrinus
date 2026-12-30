@@ -2,6 +2,7 @@ package org.peregrinus.app.domain
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import kotlin.math.ceil
 
 /** A corpus row in stable canonical order. [ordinal] is zero-based and contiguous. */
 data class CorpusVerse(
@@ -22,12 +23,25 @@ data class PlannedReading(val date: LocalDate, val range: VerseRange, val words:
 
 enum class PlanStatus { ACTIVE, DEADLINE_PASSED, COMPLETE, NO_READING_DAYS, OVER_LIMIT }
 
+/**
+ * Result of deterministic planning.
+ *
+ * Multiple non-contiguous [PlannedReading] entries may share the same [PlannedReading.date]
+ * when completed verses split the remaining corpus and both segments fit within the daily limit.
+ *
+ * When [status] is [PlanStatus.OVER_LIMIT]:
+ * - If [minimumDailyWordLimit] is non-null, at least one unread verse exceeds the configured limit
+ *   and cannot be resolved by extending the deadline; [suggestedEndDate] is null.
+ * - Otherwise, extending the deadline resolves the overload and [suggestedEndDate] is the earliest
+ *   feasible date accounting for verse indivisibility, multi-range sessions, and [margin].
+ */
 data class AdaptivePlan(
     val status: PlanStatus,
     val readings: List<PlannedReading>,
     val remainingWords: Long,
     val availableReadingDays: Int,
     val suggestedEndDate: LocalDate?,
+    val minimumDailyWordLimit: Long? = null,
 )
 
 /** Pure deterministic planner. Completion is recorded as a union of inclusive verse ranges. */
@@ -70,49 +84,104 @@ object AdaptivePlanner {
         val words = remaining.sumOf { it.wordCount.toLong() }
         if (words == 0L) return AdaptivePlan(PlanStatus.COMPLETE, emptyList(), 0L, 0, null)
 
+        if (readingDays.isEmpty()) {
+            return AdaptivePlan(PlanStatus.NO_READING_DAYS, emptyList(), words, 0, null)
+        }
+
         val deadlinePassed = endDate.isBefore(today)
-        val candidateDates = readingDates(today, if (deadlinePassed) today else endDate, readingDays)
-        if (candidateDates.isEmpty()) return AdaptivePlan(PlanStatus.NO_READING_DAYS, emptyList(), words, 0, null)
+        val candidateDates = if (deadlinePassed) emptyList() else readingDates(today, endDate, readingDays)
+
+        // An indivisible unread verse larger than dailyWordLimit cannot be fixed by adding dates.
+        val maxRemainingVerseWords = remaining.maxOf { it.wordCount.toLong() }
+        if (maxRemainingVerseWords > dailyWordLimit) {
+            return AdaptivePlan(
+                status = PlanStatus.OVER_LIMIT,
+                readings = emptyList(),
+                remainingWords = words,
+                availableReadingDays = candidateDates.size,
+                suggestedEndDate = null,
+                minimumDailyWordLimit = maxRemainingVerseWords,
+            )
+        }
+
+        if (deadlinePassed) {
+            // Preserve the selected reading days: start from today if selected, otherwise the next valid day.
+            val optimalSessions = packGreedilyByLimit(remaining, dailyWordLimit)
+            val futureDates = readingDatesForCount(today, readingDays, optimalSessions.size)
+            val slotsWithReserve = reserveAdjustedSlots(optimalSessions.size, margin)
+            val suggested = dateAfterReadingSlots(today, readingDays, slotsWithReserve)
+            return AdaptivePlan(
+                status = PlanStatus.DEADLINE_PASSED,
+                readings = scheduleReadings(optimalSessions, futureDates),
+                remainingWords = words,
+                availableReadingDays = 0,
+                suggestedEndDate = suggested,
+            )
+        }
+
+        if (candidateDates.isEmpty()) {
+            return AdaptivePlan(PlanStatus.NO_READING_DAYS, emptyList(), words, 0, null)
+        }
 
         // Margin is a reserve of selected sessions left unscheduled for interruptions.
-        val plannedSlots = maxOf(1, (candidateDates.size * (1.0 - margin)).toInt())
+        val plannedSlots = effectiveSlots(candidateDates.size, margin)
         val targetPerSlot = ceilDiv(words, plannedSlots.toLong())
-        val chunks = coalesceAdjacentChunks(splitIntoChunks(remaining, targetPerSlot), plannedSlots, dailyWordLimit)
-        val overLimit = chunks.size > plannedSlots || chunks.any { it.words > dailyWordLimit }
-        if (overLimit) {
-            val requiredSlots = maxOf(ceilDiv(words, dailyWordLimit), chunks.size.toLong())
-            val slotsWithReserve = kotlin.math.ceil(requiredSlots / (1.0 - margin)).toLong()
-            val suggested = dateAfterReadingSlots(today, readingDays, slotsWithReserve.toInt())
-            return AdaptivePlan(PlanStatus.OVER_LIMIT, emptyList(), words, candidateDates.size, suggested)
+        val chunks = buildContiguousChunks(remaining, targetPerSlot, dailyWordLimit)
+        val sessions = coalesceAdjacentSessions(
+            packChunksIntoSessions(chunks, dailyWordLimit, targetPerSlot),
+            plannedSlots,
+            dailyWordLimit,
+        )
+
+        val chosenSessions = if (sessions.size <= plannedSlots) {
+            sessions
+        } else {
+            // Verify true feasibility with the provably optimal greedy limit-packer.
+            val optimalSessions = packGreedilyByLimit(remaining, dailyWordLimit)
+            if (optimalSessions.size > plannedSlots) {
+                val slotsWithReserve = reserveAdjustedSlots(optimalSessions.size, margin)
+                val suggested = dateAfterReadingSlots(today, readingDays, slotsWithReserve)
+                return AdaptivePlan(
+                    status = PlanStatus.OVER_LIMIT,
+                    readings = emptyList(),
+                    remainingWords = words,
+                    availableReadingDays = candidateDates.size,
+                    suggestedEndDate = suggested,
+                )
+            }
+            optimalSessions
         }
-        val scheduled = chunks.mapIndexed { index, chunk -> PlannedReading(candidateDates[index], chunk.range, chunk.words) }
-        val suggested = if (deadlinePassed) {
-            val slots = kotlin.math.ceil(ceilDiv(words, dailyWordLimit) / (1.0 - margin)).toInt()
-            dateAfterReadingSlots(today, readingDays, slots)
-        } else null
-        return AdaptivePlan(if (deadlinePassed) PlanStatus.DEADLINE_PASSED else PlanStatus.ACTIVE, scheduled, words, candidateDates.size, suggested)
+
+        return AdaptivePlan(
+            status = PlanStatus.ACTIVE,
+            readings = scheduleReadings(chosenSessions, candidateDates),
+            remainingWords = words,
+            availableReadingDays = candidateDates.size,
+            suggestedEndDate = null,
+        )
     }
 
     private data class Chunk(val range: VerseRange, val words: Long)
 
-    private fun coalesceAdjacentChunks(source: List<Chunk>, maxChunks: Int, dailyWordLimit: Long): List<Chunk> {
-        val chunks = source.toMutableList()
-        while (chunks.size > maxChunks) {
-            val mergeIndex = (0 until chunks.lastIndex).filter { index ->
-                val first = chunks[index]
-                val second = chunks[index + 1]
-                first.range.lastOrdinal + 1 == second.range.firstOrdinal && first.words + second.words <= dailyWordLimit
-            }.minByOrNull { chunks[it].words + chunks[it + 1].words } ?: break
-            val first = chunks[mergeIndex]
-            val second = chunks[mergeIndex + 1]
-            chunks[mergeIndex] = Chunk(VerseRange(first.range.firstOrdinal, second.range.lastOrdinal), first.words + second.words)
-            chunks.removeAt(mergeIndex + 1)
+    private fun scheduleReadings(
+        sessions: List<List<Chunk>>,
+        dates: List<LocalDate>,
+    ): List<PlannedReading> = buildList {
+        sessions.forEachIndexed { index, sessionChunks ->
+            val date = dates[index]
+            for (chunk in sessionChunks) {
+                add(PlannedReading(date, chunk.range, chunk.words))
+            }
         }
-        return chunks
     }
 
-    private fun splitIntoChunks(verses: List<CorpusVerse>, target: Long): List<Chunk> {
+    private fun buildContiguousChunks(
+        verses: List<CorpusVerse>,
+        target: Long,
+        dailyWordLimit: Long,
+    ): List<Chunk> {
         if (verses.isEmpty()) return emptyList()
+        val effectiveTarget = minOf(target, dailyWordLimit)
         val chunks = mutableListOf<Chunk>()
         var start: Int? = null
         var last = -1
@@ -121,6 +190,7 @@ object AdaptivePlanner {
             val first = start ?: return
             chunks += Chunk(VerseRange(first, last), words)
             start = null
+            last = -1
             words = 0L
         }
         var index = 0
@@ -131,35 +201,160 @@ object AdaptivePlanner {
             while (index < verses.size) {
                 val previous = verses[index - 1]
                 val current = verses[index]
-                if (current.ordinal != previous.ordinal + 1 || current.bookOrder != firstVerse.bookOrder || current.chapter != firstVerse.chapter) break
+                if (current.ordinal != previous.ordinal + 1 ||
+                    current.bookOrder != firstVerse.bookOrder ||
+                    current.chapter != firstVerse.chapter
+                ) {
+                    break
+                }
                 index++
             }
             val chapter = verses.subList(chapterStart, index)
             val chapterWords = chapter.sumOf { it.wordCount.toLong() }
-            if (words > 0 && (chapter.first().ordinal != last + 1 || words + chapterWords > target)) flush()
+            if (words > 0L && (chapter.first().ordinal != last + 1 || words + chapterWords > effectiveTarget)) {
+                flush()
+            }
 
-            if (chapterWords <= target) {
+            if (chapterWords <= effectiveTarget) {
                 if (start == null) start = chapter.first().ordinal
                 words += chapterWords
                 last = chapter.last().ordinal
-                if (words >= target) flush()
+                if (words >= effectiveTarget) flush()
             } else {
-                // Oversized chapters are divided at verse boundaries only.
-                var chapterChunkStart = chapter.first().ordinal
+                // Oversized chapters are divided at verse boundaries only, never exceeding dailyWordLimit.
                 for (verse in chapter) {
-                    if (start == null) start = chapterChunkStart
-                    words += verse.wordCount
-                    last = verse.ordinal
-                    if (words >= target) {
+                    val verseWords = verse.wordCount.toLong()
+                    if (words > 0L && words + verseWords > dailyWordLimit) {
                         flush()
-                        chapterChunkStart = verse.ordinal + 1
                     }
+                    if (start == null) start = verse.ordinal
+                    words += verseWords
+                    last = verse.ordinal
+                    if (words >= effectiveTarget) flush()
                 }
-                if (words > 0L) flush()
+                flush()
             }
         }
         flush()
         return chunks
+    }
+
+    private fun packChunksIntoSessions(
+        chunks: List<Chunk>,
+        dailyWordLimit: Long,
+        targetPerSession: Long,
+    ): List<List<Chunk>> {
+        if (chunks.isEmpty()) return emptyList()
+        val effectiveTarget = minOf(targetPerSession, dailyWordLimit)
+        val sessions = mutableListOf<List<Chunk>>()
+        var current = mutableListOf<Chunk>()
+        var currentWords = 0L
+        for (chunk in chunks) {
+            if (current.isNotEmpty() && currentWords + chunk.words > effectiveTarget) {
+                sessions += current
+                current = mutableListOf()
+                currentWords = 0L
+            }
+            current += chunk
+            currentWords += chunk.words
+        }
+        if (current.isNotEmpty()) {
+            sessions += current
+        }
+        return sessions
+    }
+
+    private fun coalesceAdjacentSessions(
+        source: List<List<Chunk>>,
+        maxSessions: Int,
+        dailyWordLimit: Long,
+    ): List<List<Chunk>> {
+        val sessions = source.toMutableList()
+        while (sessions.size > maxSessions) {
+            val mergeIndex = (0 until sessions.lastIndex).filter { index ->
+                val combinedWords = sessions[index].sumOf { it.words } + sessions[index + 1].sumOf { it.words }
+                combinedWords <= dailyWordLimit
+            }.minByOrNull { index ->
+                sessions[index].sumOf { it.words } + sessions[index + 1].sumOf { it.words }
+            } ?: break
+            val merged = mergeChunkLists(sessions[mergeIndex], sessions[mergeIndex + 1])
+            sessions[mergeIndex] = merged
+            sessions.removeAt(mergeIndex + 1)
+        }
+        return sessions
+    }
+
+    private fun mergeChunkLists(first: List<Chunk>, second: List<Chunk>): List<Chunk> {
+        if (first.isEmpty()) return second
+        if (second.isEmpty()) return first
+        val lastFirst = first.last()
+        val headSecond = second.first()
+        return if (lastFirst.range.lastOrdinal + 1 == headSecond.range.firstOrdinal) {
+            first.dropLast(1) +
+                Chunk(
+                    VerseRange(lastFirst.range.firstOrdinal, headSecond.range.lastOrdinal),
+                    lastFirst.words + headSecond.words,
+                ) +
+                second.drop(1)
+        } else {
+            first + second
+        }
+    }
+
+    /**
+     * Globally optimal canonical packing by session word capacity.
+     * Allows multiple non-contiguous ranges in the same session without crossing completed ordinals.
+     */
+    private fun packGreedilyByLimit(
+        remaining: List<CorpusVerse>,
+        dailyWordLimit: Long,
+    ): List<List<Chunk>> {
+        val sessions = mutableListOf<List<Chunk>>()
+        var current = mutableListOf<Chunk>()
+        var currentWords = 0L
+
+        fun closeSession() {
+            if (current.isNotEmpty()) {
+                sessions += current
+                current = mutableListOf()
+                currentWords = 0L
+            }
+        }
+
+        for (verse in remaining) {
+            val verseWords = verse.wordCount.toLong()
+            if (currentWords > 0L && currentWords + verseWords > dailyWordLimit) {
+                closeSession()
+            }
+            val lastChunk = current.lastOrNull()
+            if (lastChunk != null && lastChunk.range.lastOrdinal + 1 == verse.ordinal) {
+                current[current.lastIndex] = Chunk(
+                    VerseRange(lastChunk.range.firstOrdinal, verse.ordinal),
+                    lastChunk.words + verseWords,
+                )
+            } else {
+                current += Chunk(VerseRange(verse.ordinal, verse.ordinal), verseWords)
+            }
+            currentWords += verseWords
+        }
+        closeSession()
+        return sessions
+    }
+
+    private fun effectiveSlots(totalSlots: Int, margin: Double): Int =
+        maxOf(1, (totalSlots * (1.0 - margin)).toInt())
+
+    private fun reserveAdjustedSlots(requiredSlots: Int, margin: Double): Int {
+        require(requiredSlots > 0)
+        if (margin == 0.0) return requiredSlots
+        var candidate = maxOf(requiredSlots, ceil(requiredSlots / (1.0 - margin)).toInt())
+        while (candidate > requiredSlots && effectiveSlots(candidate - 1, margin) >= requiredSlots) {
+            candidate--
+        }
+        while (effectiveSlots(candidate, margin) < requiredSlots) {
+            candidate++
+        }
+        return candidate
     }
 
     private fun validateCorpus(corpus: List<CorpusVerse>) {
@@ -175,16 +370,19 @@ object AdaptivePlanner {
         return generateSequence(today) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }.filter { it.dayOfWeek in days }.toList()
     }
 
-    private fun dateAfterReadingSlots(today: LocalDate, days: Set<DayOfWeek>, slots: Int): LocalDate {
-        require(slots > 0)
+    private fun readingDatesForCount(today: LocalDate, days: Set<DayOfWeek>, count: Int): List<LocalDate> {
+        require(count > 0)
+        val result = ArrayList<LocalDate>(count)
         var date = today
-        var found = 0
-        while (found < slots) {
-            if (date.dayOfWeek in days) found++
-            if (found < slots) date = date.plusDays(1)
+        while (result.size < count) {
+            if (date.dayOfWeek in days) result += date
+            date = date.plusDays(1)
         }
-        return date
+        return result
     }
 
-    private fun ceilDiv(value: Long, divisor: Long): Long = (value + divisor - 1) / divisor
+    private fun dateAfterReadingSlots(today: LocalDate, days: Set<DayOfWeek>, slots: Int): LocalDate =
+        readingDatesForCount(today, days, slots).last()
+
+    private fun ceilDiv(value: Long, divisor: Long): Long = ((value - 1L) / divisor) + 1L
 }
