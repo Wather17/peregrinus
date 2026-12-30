@@ -35,15 +35,56 @@ class LocalBackupRepository(
 
     /**
      * Exports a consistent snapshot inside a single Room transaction.
-     * - Without history/progress: allows plan-only or empty backup with corpus_fingerprint = null.
-     * - With history/progress: requires stored corpus references to compute SHA-256 fingerprint
-     *   (never includes biblical text or word counts) and checks range coherence.
+     * - Without history/progress: allows plan-only or empty backup with corpus_fingerprint = null
+     *   without requiring a corpus or invoking [isCorpusVerifiedComplete].
+     * - With history/progress: fails closed unless stored corpus references exist AND pass
+     *   [isCorpusVerifiedComplete] inside the transaction (default `{ false }` until PR #20/#3),
+     *   validates bounds of ALL events (including reverted) and stored completed_ranges before
+     *   encoding, verifies range coherence, and computes SHA-256 fingerprint (no text/word counts).
+     * - Exports reading events in original insertion order (`id ASC`) so `undoLastEvent` (`id DESC`)
+     *   semantics are preserved on restore without exporting database IDs.
      */
-    suspend fun exportBackup(): BackupResult<String> = try {
+    suspend fun exportBackup(
+        isCorpusVerifiedComplete: (List<BackupCorpusReference>) -> Boolean =
+            BackupJsonCodec.DEFAULT_CORPUS_VERIFIED_COMPLETE,
+    ): BackupResult<String> = try {
         val payloadResult = database.withTransaction {
             val planEntity = dao.getPlan()
-            val eventEntities = dao.getAllReadingEventsChronological()
-            val storedRanges = dao.getCompletedRanges()
+            val eventEntities = dao.getAllReadingEventsInInsertionOrder()
+            val storedRangeEntities = dao.getCompletedRanges()
+
+            val hasHistoryOrProgress = eventEntities.isNotEmpty() || storedRangeEntities.isNotEmpty()
+            val fingerprint = if (hasHistoryOrProgress) {
+                val corpusRefs = dao.getAllCorpusVerses().map { it.toBackupCorpusReference() }
+                if (corpusRefs.isEmpty()) {
+                    return@withTransaction BackupResult.Failure(
+                        BackupErrorCode.CORPUS_REQUIRED,
+                        "Não é possível exportar progresso ou histórico sem corpus de referência local.",
+                    )
+                }
+                if (!isCorpusVerifiedComplete(corpusRefs)) {
+                    return@withTransaction BackupResult.Failure(
+                        BackupErrorCode.CORPUS_UNVERIFIED,
+                        "O corpus local não possui verificação de completude ou proveniência ARA autorizada (issue #3).",
+                    )
+                }
+                val computedFingerprint = when (val fp = CorpusReferenceFingerprint.compute(corpusRefs)) {
+                    is BackupResult.Success -> fp.value
+                    is BackupResult.Failure -> return@withTransaction fp
+                }
+
+                val corpusSize = corpusRefs.size
+                val boundsError = validateExportBounds(eventEntities, storedRangeEntities, corpusSize)
+                if (boundsError != null) {
+                    return@withTransaction boundsError
+                }
+
+                computedFingerprint
+            } else {
+                null
+            }
+
+            val storedRanges = storedRangeEntities
                 .map { BackupOrdinalRange(it.firstOrdinal, it.lastOrdinal) }
             val normalizedFromEvents = RangeNormalizer.normalize(
                 eventEntities
@@ -56,23 +97,6 @@ class LocalBackupRepository(
                     BackupErrorCode.INCOHERENT_RANGES,
                     "Os intervalos concluídos armazenados divergem dos eventos ativos.",
                 )
-            }
-
-            val hasHistoryOrProgress = eventEntities.isNotEmpty() || normalizedFromEvents.isNotEmpty()
-            val fingerprint = if (hasHistoryOrProgress) {
-                val corpusRefs = dao.getAllCorpusVerses().map { it.toBackupCorpusReference() }
-                if (corpusRefs.isEmpty()) {
-                    return@withTransaction BackupResult.Failure(
-                        BackupErrorCode.CORPUS_REQUIRED,
-                        "Não é possível exportar progresso ou histórico sem corpus de referência local.",
-                    )
-                }
-                when (val fp = CorpusReferenceFingerprint.compute(corpusRefs)) {
-                    is BackupResult.Success -> fp.value
-                    is BackupResult.Failure -> return@withTransaction fp
-                }
-            } else {
-                null
             }
 
             BackupResult.Success(
@@ -158,6 +182,8 @@ class LocalBackupRepository(
                 if (payload.hasProgressOrHistory) {
                     dao.clearReadingEvents()
                     if (payload.readingEvents.isNotEmpty()) {
+                        // Bulk-insert strictly in JSON list order (no sort/dedup) so new IDs preserve
+                        // original insertion order for undoLastEvent (id DESC).
                         dao.insertReadingEvents(payload.readingEvents.map { it.toEntity() })
                     }
                     // Rebuild completed_ranges deterministically from active events (dedup/normalized).
@@ -207,6 +233,42 @@ class LocalBackupRepository(
                 "Falha ao importar backup local (alterações revertidas): ${error.message ?: "erro de armazenamento"}.",
             )
         }
+    }
+
+    private fun validateExportBounds(
+        events: List<ReadingEventEntity>,
+        ranges: List<CompletedRangeEntity>,
+        corpusSize: Int,
+    ): BackupResult.Failure? {
+        for (event in events) {
+            if (event.firstOrdinal < 0 || event.lastOrdinal < event.firstOrdinal) {
+                return BackupResult.Failure(
+                    BackupErrorCode.INVALID_VALUE,
+                    "Evento armazenado possui intervalo ordinal inválido.",
+                )
+            }
+            if (event.lastOrdinal >= corpusSize) {
+                return BackupResult.Failure(
+                    BackupErrorCode.RANGE_OUT_OF_BOUNDS,
+                    "Evento armazenado contém ordinais fora dos limites do corpus local.",
+                )
+            }
+        }
+        for (range in ranges) {
+            if (range.firstOrdinal < 0 || range.lastOrdinal < range.firstOrdinal) {
+                return BackupResult.Failure(
+                    BackupErrorCode.INVALID_VALUE,
+                    "Intervalo concluído armazenado inválido.",
+                )
+            }
+            if (range.lastOrdinal >= corpusSize) {
+                return BackupResult.Failure(
+                    BackupErrorCode.RANGE_OUT_OF_BOUNDS,
+                    "Intervalo concluído armazenado contém ordinais fora dos limites do corpus local.",
+                )
+            }
+        }
+        return null
     }
 
     private fun CorpusVerseEntity.toBackupCorpusReference(): BackupCorpusReference =

@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.peregrinus.app.data.CompletedRangeEntity
 import org.peregrinus.app.data.CorpusVerseEntity
 import org.peregrinus.app.data.PeregrinusDatabase
+import org.peregrinus.app.data.ReadingEventEntity
 import org.peregrinus.app.data.ReadingPlanEntity
 import org.peregrinus.app.data.ReadingRepository
 import org.robolectric.RobolectricTestRunner
@@ -128,7 +129,7 @@ class BackupRepositoryIntegrationTest {
         val revertedId = readingRepository.recordReading(2, 3, readEpochDay = 19_785L, recordedAtEpochMillis = 30L)
         assertTrue(readingRepository.undoEvent(revertedId))
 
-        val exported = (backupRepository.exportBackup() as BackupResult.Success).value
+        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
 
         val targetDb = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
             .allowMainThreadQueries()
@@ -174,7 +175,7 @@ class BackupRepositoryIntegrationTest {
         val originalPlan = samplePlan(endEpochDay = 20_000L)
         readingRepository.savePlan(originalPlan)
         readingRepository.recordReading(0, 0, readEpochDay = 19_786L, recordedAtEpochMillis = 10L)
-        val exported = (backupRepository.exportBackup() as BackupResult.Success).value
+        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
 
         // Overwrite without confirmation must fail and preserve state.
         val unconfirmed = backupRepository.importBackup(
@@ -229,7 +230,7 @@ class BackupRepositoryIntegrationTest {
             sourceRepo.replaceCorpus(syntheticCorpus())
             sourceRepo.savePlan(samplePlan(endEpochDay = 20_999L))
             sourceRepo.recordReading(1, 2, readEpochDay = 19_790L, recordedAtEpochMillis = 99L)
-            (LocalBackupRepository(sourceDb).exportBackup() as BackupResult.Success).value
+            (LocalBackupRepository(sourceDb).exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
         } finally {
             sourceDb.close()
         }
@@ -257,6 +258,120 @@ class BackupRepositoryIntegrationTest {
         assertEquals(listOf(CompletedRangeEntity(0, 0)), readingRepository.getCompletedRanges())
         assertEquals(1, readingRepository.observeReadingEvents().first().size)
         assertEquals(0, readingRepository.observeReadingEvents().first().single().firstOrdinal)
+    }
+
+    @Test
+    fun exportWithHistoryFailsClosedByDefaultAndValidatesBoundsIncludingRevertedEvents() = runBlocking {
+        // Empty DB export succeeds with default fail-closed verifier.
+        val emptyExport = (backupRepository.exportBackup() as BackupResult.Success).value
+        assertTrue(emptyExport.contains("\"corpus_fingerprint\":null"))
+
+        // Active event with unverified corpus fails closed without producing JSON.
+        readingRepository.replaceCorpus(syntheticCorpus())
+        val activeId = readingRepository.recordReading(0, 0, readEpochDay = 19_786L, recordedAtEpochMillis = 10L)
+        val unverifiedActive = backupRepository.exportBackup() as BackupResult.Failure
+        assertEquals(BackupErrorCode.CORPUS_UNVERIFIED, unverifiedActive.code)
+
+        // Even ONLY reverted events require verified corpus on export.
+        assertTrue(readingRepository.undoEvent(activeId))
+        val unverifiedRevertedOnly = backupRepository.exportBackup() as BackupResult.Failure
+        assertEquals(BackupErrorCode.CORPUS_UNVERIFIED, unverifiedRevertedOnly.code)
+
+        // Out-of-bounds REVERTED event must be rejected even with a verified corpus.
+        val dao = db.peregrinusDao()
+        dao.insertReadingEvent(
+            ReadingEventEntity(
+                firstOrdinal = 0,
+                lastOrdinal = 4, // corpus size = 4 (valid ordinals 0..3)
+                readEpochDay = 19_786L,
+                recordedAtEpochMillis = 20L,
+                reverted = true,
+            ),
+        )
+        val outOfBoundsEvent = backupRepository.exportBackup(
+            isCorpusVerifiedComplete = syntheticVerifier,
+        ) as BackupResult.Failure
+        assertEquals(BackupErrorCode.RANGE_OUT_OF_BOUNDS, outOfBoundsEvent.code)
+
+        // Negative ordinal event must be rejected with INVALID_VALUE.
+        dao.clearReadingEvents()
+        dao.insertReadingEvent(
+            ReadingEventEntity(
+                firstOrdinal = -1,
+                lastOrdinal = 0,
+                readEpochDay = 19_786L,
+                recordedAtEpochMillis = 25L,
+                reverted = true,
+            ),
+        )
+        val negativeEvent = backupRepository.exportBackup(
+            isCorpusVerifiedComplete = syntheticVerifier,
+        ) as BackupResult.Failure
+        assertEquals(BackupErrorCode.INVALID_VALUE, negativeEvent.code)
+
+        // Out-of-bounds stored completed_ranges row must be rejected before encoding.
+        dao.clearReadingEvents()
+        dao.replaceCompletedRanges(listOf(CompletedRangeEntity(firstOrdinal = 0, lastOrdinal = 4)))
+        val outOfBoundsRange = backupRepository.exportBackup(
+            isCorpusVerifiedComplete = syntheticVerifier,
+        ) as BackupResult.Failure
+        assertEquals(BackupErrorCode.RANGE_OUT_OF_BOUNDS, outOfBoundsRange.code)
+    }
+
+    @Test
+    fun roundTripPreservesInsertionOrderSoUndoLastEventRevertsLatestRetroactiveEvent() = runBlocking {
+        readingRepository.replaceCorpus(syntheticCorpus())
+        // First inserted event has a NEWER readEpochDay and recordedAtEpochMillis (lower id).
+        readingRepository.recordReading(0, 1, readEpochDay = 19_790L, recordedAtEpochMillis = 500L)
+        // Last inserted event is RETROACTIVE with earlier date and earlier timestamp (higher id).
+        readingRepository.recordReading(2, 3, readEpochDay = 19_785L, recordedAtEpochMillis = 100L)
+        assertEquals(listOf(CompletedRangeEntity(0, 3)), readingRepository.getCompletedRanges())
+
+        val exported = (backupRepository.exportBackup(isCorpusVerifiedComplete = syntheticVerifier) as BackupResult.Success).value
+        val decoded = (BackupJsonCodec.decode(exported) as BackupResult.Success).value
+        assertEquals(2, decoded.readingEvents.size)
+        assertEquals(0, decoded.readingEvents[0].firstOrdinal)
+        assertEquals(19_790L, decoded.readingEvents[0].readEpochDay)
+        assertEquals(2, decoded.readingEvents[1].firstOrdinal)
+        assertEquals(19_785L, decoded.readingEvents[1].readEpochDay)
+
+        val targetDb = Room.inMemoryDatabaseBuilder(context, PeregrinusDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val targetRepo = ReadingRepository(targetDb)
+            val targetBackupRepo = LocalBackupRepository(targetDb)
+            targetRepo.replaceCorpus(syntheticCorpus())
+
+            backupRepositorySummary(
+                targetBackupRepo.importBackup(
+                    rawJson = exported,
+                    confirmOverwriteExisting = true,
+                    isCorpusVerifiedComplete = syntheticVerifier,
+                ),
+            )
+
+            // Verify insertion order (id ASC) is preserved with fresh IDs.
+            val restoredOrder = targetDb.peregrinusDao().getAllReadingEventsInInsertionOrder()
+            assertEquals(2, restoredOrder.size)
+            assertEquals(0, restoredOrder[0].firstOrdinal)
+            assertEquals(2, restoredOrder[1].firstOrdinal)
+            assertTrue(restoredOrder[0].id < restoredOrder[1].id)
+
+            // undoLastEvent (id DESC) MUST revert the retroactive event inserted LAST.
+            assertTrue(targetRepo.undoLastEvent())
+            assertEquals(listOf(CompletedRangeEntity(0, 1)), targetRepo.getCompletedRanges())
+
+            // History ordered by date DESC (UI contract) stays intact.
+            val byDateDesc = targetRepo.observeReadingEvents().first()
+            assertEquals(2, byDateDesc.size)
+            assertEquals(19_790L, byDateDesc[0].readEpochDay)
+            assertFalse(byDateDesc[0].reverted)
+            assertEquals(19_785L, byDateDesc[1].readEpochDay)
+            assertTrue(byDateDesc[1].reverted)
+        } finally {
+            targetDb.close()
+        }
     }
 
     private fun backupRepositorySummary(result: BackupResult<BackupImportSummary>): BackupImportSummary =

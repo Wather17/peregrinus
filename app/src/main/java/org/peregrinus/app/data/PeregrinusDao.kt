@@ -68,8 +68,8 @@ interface PeregrinusDao {
     @Query("SELECT * FROM reading_events WHERE reverted = 0 ORDER BY read_epoch_day ASC, id ASC")
     suspend fun getActiveReadingEvents(): List<ReadingEventEntity>
 
-    @Query("SELECT * FROM reading_events ORDER BY read_epoch_day ASC, recorded_at_epoch_millis ASC, id ASC")
-    suspend fun getAllReadingEventsChronological(): List<ReadingEventEntity>
+    @Query("SELECT * FROM reading_events ORDER BY id ASC")
+    suspend fun getAllReadingEventsInInsertionOrder(): List<ReadingEventEntity>
 
     @Query("SELECT * FROM reading_events WHERE reverted = 0 ORDER BY id DESC LIMIT 1")
     suspend fun getLatestActiveEvent(): ReadingEventEntity?

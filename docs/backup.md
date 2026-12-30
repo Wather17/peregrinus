@@ -57,20 +57,23 @@ Quando há qualquer evento (inclusive revertido) ou intervalo concluído, `corpu
 
 Adições mínimas em `PeregrinusDao` (zero alteração em métodos existentes e zero mudança de schema em `app/schemas/`):
 
-- `getAllReadingEventsChronological()`
+- `getAllReadingEventsInInsertionOrder()` (`ORDER BY id ASC`)
 - `insertReadingEvents(events)`
 - `clearReadingEvents()`
 
 Regras implementadas em `LocalBackupRepository`:
 
-1. **`exportBackup()`:** executa dentro de `database.withTransaction` para gerar snapshot consistente; sem histórico/progresso permite backup somente de plano/vazio (`corpus_fingerprint = null`); com histórico/progresso exige corpus local para calcular o SHA-256 das referências e verifica coerência entre `completed_ranges` e eventos ativos.
+1. **`exportBackup(isCorpusVerifiedComplete = DEFAULT_CORPUS_VERIFIED_COMPLETE)`:** executa dentro de `database.withTransaction` para gerar snapshot consistente:
+   - Sem histórico/progresso permite backup somente de plano/vazio (`corpus_fingerprint = null`) sem exigir corpus ou chamar `isCorpusVerifiedComplete`.
+   - Com histórico/progresso (incluindo apenas eventos revertidos) **falha fechado** (`CORPUS_UNVERIFIED` por padrão até PR `#20`/`#3`) sem produzir JSON, exige corpus local (`CORPUS_REQUIRED`), calcula o SHA-256 das referências, valida limites de **todos** os eventos (inclusive revertidos) e `completed_ranges` armazenados (`INVALID_VALUE`/`RANGE_OUT_OF_BOUNDS`) e verifica coerência entre `completed_ranges` e eventos ativos (`INCOHERENT_RANGES`).
+   - **Semântica de ordem:** exporta `reading_events` na ordem original de inserção (`ORDER BY id ASC`), **sem** exportar IDs de banco nem reordenar por `read_epoch_day`/`recorded_at_epoch_millis`. Isso preserva a semântica de `undoLastEvent()` (`ORDER BY id DESC LIMIT 1`) mesmo quando um evento retroativo foi inserido por último, mantendo a exibição cronológica por data na UI (`observeReadingEvents()`).
 2. **`importBackup(rawJson, confirmOverwriteExisting = false, isCorpusVerifiedComplete = DEFAULT_CORPUS_VERIFIED_COMPLETE)`:**
    - Decodifica estritamente (`BackupJsonCodec.decode`) **antes** da transação.
    - Dentro da **mesma** `database.withTransaction`:
      - Exige `confirmOverwriteExisting = true` quando houver histórico/progresso existente (para backup com progresso) ou quando substituir um plano existente (`OVERWRITE_CONFIRMATION_REQUIRED`).
      - Revalida contra o corpus vivo usando `isCorpusVerifiedComplete` (padrão fail-closed `{ false }` até PR `#20`/`#3`) e SHA-256 das referências.
      - Backup **somente de plano ou vazio** **nunca** apaga `reading_events` ou `completed_ranges` existentes (`historyPreserved = true`).
-     - Com progresso/histórico validado: atualiza `reading_plans` (se `plan != null`), substitui `reading_events` e reconstrói `completed_ranges` deterministicamente com `RangeNormalizer.normalize`.
+     - Com progresso/histórico validado: atualiza `reading_plans` (se `plan != null`), substitui `reading_events` inserindo **exatamente na ordem da lista JSON** (sem sort/dedup que altere a posição semântica; novos IDs gerados automaticamente preservam a ordem para `undoLastEvent`) e reconstrói `completed_ranges` deterministicamente com `RangeNormalizer.normalize`.
      - Qualquer falha no meio da transação executa rollback completo e retorna `STORAGE_ERROR`.
    - Não altera preferências do `DataStore` (fora do escopo do backup v1).
 
