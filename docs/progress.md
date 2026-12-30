@@ -32,17 +32,21 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 - **Cálculo:** `averageWordsPerActiveDay = windowUniqueWords / activeDaysInWindow`; `remainingDaysEstimate = ceil(remainingWords / averageWordsPerActiveDay)`; `estimatedCompletionEpochDay = todayEpochDay + remainingDaysEstimate`.
 - **Concluído:** quando `remainingWords == 0`, retorna `CompletionEstimate.Complete`.
 
-## Plano de integração após #16 (#4) e #17 (#5)
+## Adapter real e rota Compose (após PR #16 e PR #17)
 
-Os DTOs `ProgressCorpusVerse` e `ProgressReadingEvent` espelham diretamente `CorpusVerse` (#16) / `CorpusVerseEntity` (#17) e `ReadingEventEntity` (#17).
+- `ProgressRepositoryBridge`:
+  - Converte `CorpusVerseEntity` e `ReadingEventEntity` para os DTOs puros de `ProgressCalculator` (zero mudança de schema Room).
+  - `observeProgress(repository, todayEpochDay, ...)` recalcula o `ProgressSnapshot` reativamente a cada emissão de `observeReadingEvents()`, recarregando `getCorpusVerses()` e preservando `CancellationException`.
+  - **Verificação conservadora de completude:** `isCompleteCanonicalCorpus` exige os `66` livros canônicos (`bookOrder` `1..66`). Um corpus vazio retorna `Unavailable(MISSING)` e um subconjunto parcial retorna `Unavailable(INCOMPLETE)` sem percentual fictício.
+  - Falhas de leitura/banco são convertidas em `Unavailable(INCOMPLETE)` honesto.
+- `ProgressRoute(repository = ...)`: rota Compose reutilizável que recebe `ReadingRepository` por parâmetro (pronta para `PeregrinusContainer.readingRepository` após merge do PR #19) e usa `LocalDate.now().toEpochDay()` por padrão.
 
-Pendente para fechar #8 após merge de #16 e #17:
+Pendente após merge do PR #19 (`#6`):
 
-1. Ligar `ProgressScreen` a um `ViewModel` que combine `ReadingRepository.getCorpusVerses()` e `observeReadingEvents()`.
-2. Integrar `ProgressScreen` na navegação de `MainActivity.kt` e adicionar testes Compose/Robolectric (`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`).
-3. Linkar `docs/progress.md` em `docs/README.md` (evitado agora para zero conflito com PR #17).
+1. Conectar `ProgressRoute(repository = container.readingRepository)` na aba **Progresso** de `MainActivity.kt`.
+2. Linkar `docs/progress.md` em `docs/README.md` (mantido fora agora para evitar conflito com PR #19).
 
 ## Estado da validação
 
 - Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/progress/ProgressCalculatorTest.kt` executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- Compilação Compose de `ProgressScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- `ProgressRepositoryIntegrationTest` (Robolectric/Room), compilação Compose de `ProgressRoute.kt` / `ProgressScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).

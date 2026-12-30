@@ -1,0 +1,63 @@
+package org.peregrinus.app.feature.progress
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import org.peregrinus.app.data.CorpusVerseEntity
+import org.peregrinus.app.data.ReadingRepository
+
+/**
+ * Reusable Compose route for Tela Progresso (#8).
+ * Accepts the shared [ReadingRepository] directly so MainActivity can plug in
+ * PeregrinusContainer.readingRepository after PR #19 (#6) merges, without touching navigation here.
+ */
+@Composable
+fun ProgressRoute(
+    repository: ReadingRepository,
+    modifier: Modifier = Modifier,
+    todayEpochDay: () -> Long = { LocalDate.now().toEpochDay() },
+    corpusCompletenessCheck: (List<CorpusVerseEntity>) -> Boolean = ProgressRepositoryBridge::isCompleteCanonicalCorpus,
+    paceWindowDays: Int = ProgressCalculator.DEFAULT_PACE_WINDOW_DAYS,
+    minimumActiveDays: Int = ProgressCalculator.DEFAULT_MINIMUM_ACTIVE_DAYS,
+) {
+    var snapshot by remember(repository) {
+        mutableStateOf<ProgressSnapshot>(
+            ProgressSnapshot.Unavailable(
+                reason = "Carregando progresso local…",
+                availability = CorpusAvailability.MISSING,
+            ),
+        )
+    }
+
+    LaunchedEffect(repository, corpusCompletenessCheck, paceWindowDays, minimumActiveDays) {
+        try {
+            ProgressRepositoryBridge.observeProgress(
+                repository = repository,
+                todayEpochDay = todayEpochDay,
+                corpusCompletenessCheck = corpusCompletenessCheck,
+                paceWindowDays = paceWindowDays,
+                minimumActiveDays = minimumActiveDays,
+            ).collect { updated ->
+                snapshot = updated
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            snapshot = ProgressSnapshot.Unavailable(
+                reason = "Não foi possível carregar o progresso local: ${error.message ?: "erro de leitura"}.",
+                availability = CorpusAvailability.INCOMPLETE,
+            )
+        }
+    }
+
+    ProgressScreen(
+        snapshot = snapshot,
+        modifier = modifier,
+    )
+}
