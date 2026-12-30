@@ -113,4 +113,28 @@ class PlanConfigStateHolderTest {
         assertEquals("2025-01-31", holder.state.endDateText)
         assertEquals(submitted, holder.state.savedConfig)
     }
+
+    @Test
+    fun externalPlanImportSyncsFormFieldsAndBumpsDraftRevision() {
+        val holder = PlanConfigStateHolder()
+        val imported = PlanConfiguration(
+            startEpochDay = IsoEpochDate.parseOrNull("2024-03-04")!!,
+            endEpochDay = IsoEpochDate.parseOrNull("2024-09-30")!!,
+            schedule = ReadingSchedule.shift12x36(IsoEpochDate.parseOrNull("2024-03-04")!!, readOnShiftDay = true),
+            wordsPerMinute = 220,
+            dailyWordLimit = 2500L,
+            marginFraction = 0.1,
+        )
+        holder.updateEndDate("2025-01-31")
+        val beforeRevision = holder.currentDraftRevision()
+
+        holder.onExternalPlanImported(imported, corpusLoaded = false)
+
+        assertEquals("2024-03-04", holder.state.startDateText)
+        assertEquals("2024-09-30", holder.state.endDateText)
+        assertEquals("220", holder.state.wordsPerMinuteText)
+        assertEquals("2500", holder.state.dailyWordLimitText)
+        assertEquals(imported, holder.state.savedConfig)
+        assertTrue(holder.currentDraftRevision() > beforeRevision)
+    }
 }

@@ -8,3 +8,4 @@ Use este índice para ligar guias de uso, decisões e casos de borda do projeto.
 - [Configuração do plano e escala 12×36](plan-schedule.md): recorrência semanal e cíclica 12×36, integração com `AdaptivePlanner`, persistência Room/DataStore e navegação da aba Plano.
 - [Progresso por livro, histórico e estimativa](progress.md): ponderação por palavras, estados parciais, verificação fail-closed até `#3` e rota integrada em `MainActivity`.
 - [Tela Hoje (recomendação e registro)](today.md): múltiplos trechos por data, início futuro, fuso local do dispositivo, registro manual/retroativo, desfazer e integração fail-closed em `MainActivity`.
+- [Backup local (exportação e importação JSON v1)](backup.md): schema estrito, fingerprint SHA-256 sem texto/contagens, ordem de inserção para `undoLastEvent`, SAF com teto de `2 MiB` e integração na aba Plano.

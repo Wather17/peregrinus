@@ -60,6 +60,7 @@ fun PlanConfigScreen(
     preferences: PlanPreferencesUiState = PlanPreferencesUiState(),
     onThemeModeChange: (PlanThemeOption) -> Unit = {},
     onShowEstimatedTimeChange: (Boolean) -> Unit = {},
+    trailingContent: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -288,6 +289,8 @@ fun PlanConfigScreen(
                 }
             }
         }
+
+        trailingContent()
     }
 }
 

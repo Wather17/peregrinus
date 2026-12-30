@@ -68,11 +68,20 @@ interface PeregrinusDao {
     @Query("SELECT * FROM reading_events WHERE reverted = 0 ORDER BY read_epoch_day ASC, id ASC")
     suspend fun getActiveReadingEvents(): List<ReadingEventEntity>
 
+    @Query("SELECT * FROM reading_events ORDER BY id ASC")
+    suspend fun getAllReadingEventsInInsertionOrder(): List<ReadingEventEntity>
+
     @Query("SELECT * FROM reading_events WHERE reverted = 0 ORDER BY id DESC LIMIT 1")
     suspend fun getLatestActiveEvent(): ReadingEventEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertReadingEvent(event: ReadingEventEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertReadingEvents(events: List<ReadingEventEntity>)
+
+    @Query("DELETE FROM reading_events")
+    suspend fun clearReadingEvents()
 
     @Query("UPDATE reading_events SET reverted = 1 WHERE id = :eventId AND reverted = 0")
     suspend fun markEventReverted(eventId: Long): Int

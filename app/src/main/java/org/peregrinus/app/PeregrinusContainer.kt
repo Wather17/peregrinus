@@ -4,10 +4,11 @@ import android.content.Context
 import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.UserPreferencesStore
+import org.peregrinus.app.data.export.LocalBackupRepository
 
 /**
- * Single process-wide holder for local persistence dependencies, shared by Plan (#6)
- * and future Today (#7) and Progress (#8) screens so screens never create separate copies.
+ * Single process-wide holder for local persistence dependencies, shared by Today (#7),
+ * Progress (#8), Plan (#6), and local backup (#9) so screens never create separate copies or databases.
  */
 class PeregrinusContainer private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -18,6 +19,10 @@ class PeregrinusContainer private constructor(context: Context) {
 
     val readingRepository: ReadingRepository by lazy {
         ReadingRepository(database)
+    }
+
+    val localBackupRepository: LocalBackupRepository by lazy {
+        LocalBackupRepository(database)
     }
 
     val userPreferencesStore: UserPreferencesStore by lazy {

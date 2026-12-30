@@ -46,6 +46,18 @@ class PlanConfigStateHolder(
         state = state.copy(corpusLoaded = corpusLoaded)
     }
 
+    /**
+     * Re-hydrates form fields when an external confirmed action (such as local backup import)
+     * replaces the stored plan, while bumping [draftRevision] so older in-flight saves cannot
+     * overwrite the newly imported plan.
+     */
+    fun onExternalPlanImported(savedConfig: PlanConfiguration?, corpusLoaded: Boolean) {
+        if (savedConfig == null) return
+        draftRevision += 1
+        hasUnsavedDraftChanges = false
+        state = PlanConfigReducer.fromSavedConfig(savedConfig, corpusLoaded = corpusLoaded)
+    }
+
     fun updateStartDate(text: String) = edit { PlanConfigReducer.updateStartDate(it, text) }
 
     fun updateEndDate(text: String) = edit { PlanConfigReducer.updateEndDate(it, text) }
