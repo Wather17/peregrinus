@@ -6,7 +6,7 @@
 - Android SDK Platform 36 e Build Tools 35.0.0.
 - Android Studio pode fornecer o SDK; defina `ANDROID_HOME` ou crie `local.properties` com `sdk.dir` para apontar ao SDK local. `local.properties` não deve ser versionado.
 
-O projeto fixa Gradle 8.13, Android Gradle Plugin 8.11.1, Kotlin 2.2.21 e KSP 2.2.21-2.0.4. Compose Material 3, Room e DataStore são dependências locais da aplicação; o bootstrap ainda não define tabelas nem políticas de produto.
+O projeto fixa Gradle 8.13, Android Gradle Plugin 8.11.1, Kotlin 2.2.21 e KSP 2.2.21-2.0.4. Core library desugaring (`com.android.tools:desugar_jdk_libs:2.1.5`) está habilitado para suportar `java.time` com `minSdk = 23`. Compose Material 3, Room e DataStore são dependências locais da aplicação; o bootstrap ainda não define tabelas nem políticas de produto.
 
 ## Validar
 
