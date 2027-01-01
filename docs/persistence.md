@@ -34,4 +34,4 @@ O Peregrinus persiste dados exclusivamente no dispositivo, sem conta, backend ou
 ./gradlew --no-daemon --max-workers=1 :app:lintDebug
 ```
 
-Os testes em `app/src/test/java/org/peregrinus/app/data/` usam corpus sintético (nunca texto bíblico real ou contagens ARA não autorizadas).
+Os testes em `app/src/test/java/org/peregrinus/app/data/` usam corpus sintético para regras unitárias e o corpus BLIVRE versionado (somente contagens, sem texto) para integração do carregamento e fingerprint.

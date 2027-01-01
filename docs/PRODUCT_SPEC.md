@@ -19,7 +19,9 @@ O aplicativo não será um leitor bíblico. A leitura ocorre em outro meio, como
 
 ## Base bíblica
 
-Utilizar a Almeida Revista e Atualizada (ARA) como referência.
+Utilizar a **Bíblia Livre (BLIVRE) 2018.2.0, variante N4** (Novo Testamento baseado em Nestle 1904, texto crítico), em português do Brasil, como referência para as contagens de palavras.
+
+A ARA (Almeida Revista e Atualizada, © SBB) foi descartada como fonte do dataset por ser obra protegida sem autorização para mineração/publicação de contagens derivadas. O usuário continua livre para ler a ARA ou outra tradução fora do app; as contagens da BLIVRE são uma aproximação do esforço de leitura.
 
 A tradução deverá servir exclusivamente como fonte para gerar um dataset estático contendo:
 
@@ -31,9 +33,9 @@ A tradução deverá servir exclusivamente como fonte para gerar um dataset est�
 
 Considerar o cânon protestante de 66 livros.
 
-Não é necessário incorporar ou distribuir o texto bíblico no aplicativo. Verificar a procedência e as permissões de uso da fonte antes de processá-la. Não substituir silenciosamente a ARA por outra tradução nem inventar contagens.
+Não é necessário incorporar ou distribuir o texto bíblico no aplicativo. O dataset derivado da BLIVRE é licenciado sob **CC BY 3.0 Brasil** e exige atribuição aos autores (ver `THIRD_PARTY_NOTICES.md`); o código do projeto permanece sob MIT. Não substituir silenciosamente a BLIVRE por outra tradução nem inventar contagens.
 
-Criar um script reproduzível para geração e validação do dataset.
+Criar um script reproduzível para preparação da fonte, geração e validação do dataset.
 
 ## Algoritmo adaptativo
 
