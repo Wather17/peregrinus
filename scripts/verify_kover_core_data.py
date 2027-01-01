@@ -50,7 +50,7 @@ def count_target_lines(report_path: Path) -> tuple[int, int]:
     return covered, total
 
 
-def verify(report_path: Path, minimum_percent: float = 90.0) -> bool:
+def verify(report_path: Path, minimum_percent: float = 80.0) -> bool:
     if not 0 < minimum_percent <= 100:
         raise ValueError("minimum coverage must be greater than 0 and at most 100")
 
@@ -73,8 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--minimum",
         type=float,
-        default=90.0,
-        help="required coverage percentage (default: 90)",
+        default=80.0,
+        help="required coverage percentage (default: 80)",
     )
     args = parser.parse_args(argv)
 

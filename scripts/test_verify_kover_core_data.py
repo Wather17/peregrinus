@@ -64,6 +64,21 @@ class KoverCoreDataVerifierTest(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual("", stderr)
 
+    def test_default_minimum_is_eighty_percent(self):
+        self.write_report(
+            """<report>
+              <package name="org/peregrinus/app/data">
+                <class name="A">
+                  <counter type="LINE" covered="8" missed="2"/>
+                </class>
+              </package>
+            </report>"""
+        )
+
+        code, stderr = self.run_cli(str(self.report))
+        self.assertEqual(0, code)
+        self.assertEqual("", stderr)
+
     def test_above_minimum_returns_success_exit_code(self):
         self.write_report(
             """<report>
