@@ -28,7 +28,7 @@ while true; do
   fi
 
   rm -f "$log_file"
-  delay=$((15 * (2 ** (attempt - 1))) )
+  delay=$((15 << (attempt - 1)))
   echo "Transient dependency/network failure; retrying attempt $((attempt + 1))/$max_attempts in ${delay}s." >&2
   sleep "$delay"
   attempt=$((attempt + 1))
