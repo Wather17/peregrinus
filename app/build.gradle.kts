@@ -8,6 +8,57 @@ plugins {
     alias(libs.plugins.kover)
 }
 
+val releaseVersionName: String =
+    (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0-dev"
+val rawVersionCodeProp: String? =
+    (project.findProperty("versionCode") as String?)?.takeIf { it.isNotBlank() }
+val releaseVersionCode: Int = if (rawVersionCodeProp == null) {
+    1
+} else {
+    rawVersionCodeProp.toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("Propriedade -PversionCode inválida: '$rawVersionCodeProp' (esperado inteiro > 0).")
+}
+
+fun readSigningValue(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty(propName) as String?)?.takeIf { it.isNotBlank() }
+
+val releaseKeystorePath = readSigningValue("RELEASE_KEYSTORE_PATH", "releaseKeystorePath")
+val releaseKeystorePassword = readSigningValue("RELEASE_KEYSTORE_PASSWORD", "releaseKeystorePassword")
+val releaseKeyAlias = readSigningValue("RELEASE_KEY_ALIAS", "releaseKeyAlias")
+val releaseKeyPassword = readSigningValue("RELEASE_KEY_PASSWORD", "releaseKeyPassword")
+val releaseSigningValues = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+)
+if (releaseSigningValues.any { it != null } && releaseSigningValues.any { it == null }) {
+    throw GradleException(
+        "Configuração parcial de assinatura release detectada. Informe todos os 4 parâmetros " +
+            "(RELEASE_KEYSTORE_PATH, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD) ou nenhum.",
+    )
+}
+val hasReleaseSigning = releaseSigningValues.all { it != null }
+
+val debugKeystorePath = readSigningValue("DEBUG_KEYSTORE_PATH", "debugKeystorePath")
+val debugKeystorePassword = readSigningValue("DEBUG_KEYSTORE_PASSWORD", "debugKeystorePassword")
+val debugKeyAlias = readSigningValue("DEBUG_KEY_ALIAS", "debugKeyAlias")
+val debugKeyPassword = readSigningValue("DEBUG_KEY_PASSWORD", "debugKeyPassword")
+val debugSigningValues = listOf(
+    debugKeystorePath,
+    debugKeystorePassword,
+    debugKeyAlias,
+    debugKeyPassword,
+)
+if (debugSigningValues.any { it != null } && debugSigningValues.any { it == null }) {
+    throw GradleException(
+        "Configuração parcial de assinatura debug de distribuição detectada. Informe todos os 4 parâmetros " +
+            "(DEBUG_KEYSTORE_PATH, DEBUG_KEYSTORE_PASSWORD, DEBUG_KEY_ALIAS, DEBUG_KEY_PASSWORD) ou nenhum.",
+    )
+}
+val hasDebugDistributionSigning = debugSigningValues.all { it != null }
+
 android {
     namespace = "org.peregrinus.app"
     compileSdk = 36
@@ -16,14 +67,34 @@ android {
         applicationId = "org.peregrinus.app"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+        if (hasDebugDistributionSigning) {
+            create("debugDistribution") {
+                storeFile = file(debugKeystorePath!!)
+                storePassword = debugKeystorePassword
+                keyAlias = debugKeyAlias
+                keyPassword = debugKeyPassword
+            }
+        }
     }
 
     buildTypes {
         getByName("debug") {
-            // Keep the CI artifact unsigned and avoid creating a debug keystore.
-            signingConfig = null
+            applicationIdSuffix = ".debug"
+            // Stay unsigned when no distribution signing is configured to keep CI/local debug unsigned.
+            signingConfig = if (hasDebugDistributionSigning) signingConfigs.getByName("debugDistribution") else null
         }
         getByName("release") {
             isMinifyEnabled = true
@@ -32,6 +103,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
