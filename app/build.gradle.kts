@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.kover)
 }
 
 android {
@@ -23,6 +24,14 @@ android {
         getByName("debug") {
             // Keep the CI artifact unsigned and avoid creating a debug keystore.
             signingConfig = null
+        }
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
@@ -71,4 +80,62 @@ dependencies {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                androidGeneratedClasses()
+                annotatedBy("androidx.compose.runtime.Composable")
+                classes(
+                    "org.peregrinus.app.MainActivity",
+                    "org.peregrinus.app.PeregrinusContainer",
+                    "org.peregrinus.app.PeregrinusContainer\$*",
+                    "*ComposableSingletons*",
+                    "*_Impl",
+                    "*_Impl\$*",
+                )
+            }
+        }
+
+        verify {
+            rule {
+                minBound(85)
+            }
+        }
+    }
+}
+
+val verifyCoreDataCoverageDebug = tasks.register<Exec>("verifyCoreDataCoverageDebug") {
+    dependsOn("koverXmlReportDebug")
+    commandLine(
+        "python3",
+        "-B",
+        rootProject.file("scripts/verify_kover_core_data.py").absolutePath,
+        layout.buildDirectory.file("reports/kover/reportDebug.xml").get().asFile.absolutePath,
+    )
+}
+
+tasks.register<Exec>("testKoverCoreDataVerifier") {
+    workingDir(rootProject.projectDir)
+    commandLine(
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_verify_kover_core_data.py",
+    )
+}
+
+verifyCoreDataCoverageDebug.configure {
+    dependsOn("testKoverCoreDataVerifier")
+}
+
+tasks.matching { it.name == "koverVerifyDebug" }.configureEach {
+    dependsOn(verifyCoreDataCoverageDebug)
 }
