@@ -28,7 +28,7 @@ class BackupRepositoryIntegrationTest {
     private lateinit var readingRepository: ReadingRepository
     private lateinit var backupRepository: LocalBackupRepository
 
-    // Test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+    // Test-only verifier for synthetic fixtures; production injects the BLIVRE verifier from PeregrinusContainer.
     private val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
 
     @Before

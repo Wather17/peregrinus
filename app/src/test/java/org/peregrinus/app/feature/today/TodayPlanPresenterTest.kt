@@ -53,7 +53,7 @@ class TodayPlanPresenterTest {
         assertFalse(unverified.hasCorpus)
         assertTrue(unverified.recommendedSegments.isEmpty())
         assertNull(unverified.estimatedMinutes)
-        assertTrue(unverified.feedbackMessage!!.contains("#3"))
+        assertTrue(unverified.feedbackMessage!!.contains("BLIVRE"))
     }
 
     @Test

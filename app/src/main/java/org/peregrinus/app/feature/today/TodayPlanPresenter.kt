@@ -35,7 +35,7 @@ object TodayPlanPresenter {
                 manualDraft = manualDraft,
                 lastUndoBanner = lastUndoBanner,
                 feedbackMessage = feedbackMessage ?: if (corpus.isNotEmpty()) {
-                    "O dataset carregado não possui verificação de completude ou proveniência ARA autorizada (issue #3)."
+                    "O dataset carregado não possui verificação de completude ou proveniência BLIVRE."
                 } else {
                     null
                 },

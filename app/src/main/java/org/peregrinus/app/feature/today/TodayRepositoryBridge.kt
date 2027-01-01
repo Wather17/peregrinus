@@ -36,8 +36,8 @@ sealed interface TodayRecordingOutcome {
  * UserPreferencesStore (#17), PlanPersistenceMapper (#19), AdaptivePlanner (#16),
  * and CorpusCompletenessVerifier (#20).
  *
- * Defaults to [UnverifiedCorpusCompletenessVerifier] (fail-closed) until issue #3
- * provides real authorized ARA provenance verification.
+ * Defaults to [UnverifiedCorpusCompletenessVerifier] (fail-closed); production injects the
+ * verified BLIVRE corpus verifier from PeregrinusContainer.
  */
 object TodayRepositoryBridge {
     /**
@@ -117,7 +117,7 @@ object TodayRepositoryBridge {
         if (corpusEntities.isEmpty() || !completenessVerifier.isVerifiedComplete(corpusEntities)) {
             return TodayRecordingOutcome.Invalid(
                 errors = mapOf(TodayField.GENERAL to "Nenhum dataset verificado carregado para registrar leituras."),
-                feedback = "Dataset indisponível ou não verificado (issue #3).",
+                feedback = "Dataset indisponível ou não verificado.",
             )
         }
         if (segment.firstOrdinal < 0 || segment.lastOrdinal < segment.firstOrdinal || segment.lastOrdinal >= corpusEntities.size) {
@@ -175,7 +175,7 @@ object TodayRepositoryBridge {
         if (!verifiedComplete) {
             return TodayRecordingOutcome.Invalid(
                 errors = mapOf(TodayField.GENERAL to "Nenhum dataset verificado carregado para registrar leituras."),
-                feedback = "Dataset indisponível ou não verificado (issue #3).",
+                feedback = "Dataset indisponível ou não verificado.",
             )
         }
         val todayCorpus = corpusEntities.map { it.toTodayCorpusVerse() }

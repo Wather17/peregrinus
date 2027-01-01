@@ -16,8 +16,8 @@ import org.peregrinus.app.data.RangeNormalizer
  *
  * Note on verifier injection:
  * PR #20 (issue #8) is in review and introduces CorpusCompletenessVerifier. Keep this minimal
- * lambda parameter with fail-closed default `{ false }` until PR #20 merges and issue #3 provides
- * real authorized ARA provenance verification.
+ * lambda parameter with fail-closed default `{ false }`; production injects the verified
+ * BLIVRE corpus verifier from PeregrinusContainer.
  */
 object BackupJsonCodec {
     const val SCHEMA_VERSION: Int = 1
@@ -210,7 +210,7 @@ object BackupJsonCodec {
         if (!isCorpusVerifiedComplete(targetCorpus)) {
             return BackupResult.Failure(
                 BackupErrorCode.CORPUS_UNVERIFIED,
-                "O corpus local não possui verificação de completude ou proveniência ARA autorizada (issue #3).",
+                "O corpus local não possui verificação de completude ou proveniência BLIVRE.",
             )
         }
 

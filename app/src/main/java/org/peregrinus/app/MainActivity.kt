@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -50,11 +51,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = PeregrinusContainer.getInstance(this)
-        setContent {
-            val preferences by container.userPreferencesStore.preferences
-                .collectAsState(initial = UserPreferences())
-            PeregrinusTheme(themeMode = preferences.themeMode) {
-                PeregrinusApp(container = container)
+        lifecycleScope.launch {
+            try {
+                container.ensureBundledCorpusLoaded()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Fail closed: screens keep the verified-corpus requirement and show unavailable states.
+            }
+            setContent {
+                val preferences by container.userPreferencesStore.preferences
+                    .collectAsState(initial = UserPreferences())
+                PeregrinusTheme(themeMode = preferences.themeMode) {
+                    PeregrinusApp(container = container)
+                }
             }
         }
     }
@@ -83,9 +93,15 @@ fun PeregrinusApp(container: PeregrinusContainer) {
             TodayRoute(
                 repository = container.readingRepository,
                 preferencesStore = container.userPreferencesStore,
+                completenessVerifier = container.corpusCompletenessVerifier,
             )
         },
-        progressContent = { ProgressRoute(repository = container.readingRepository) },
+        progressContent = {
+            ProgressRoute(
+                repository = container.readingRepository,
+                completenessVerifier = container.corpusCompletenessVerifier,
+            )
+        },
         planContent = { PlanRoute(container = container, appScope = appScope) },
     )
 }
@@ -143,7 +159,10 @@ private fun PlanRoute(
 
     LaunchedEffect(repository) {
         val corpusLoaded = try {
-            PlanRepositoryBridge.hasLoadedCorpus(repository)
+            PlanRepositoryBridge.hasLoadedCorpus(
+                repository = repository,
+                completenessVerifier = container.corpusCompletenessVerifier,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -230,6 +249,7 @@ private fun PlanRoute(
         trailingContent = {
             BackupActionsSection(
                 backupRepository = container.localBackupRepository,
+                completenessVerifier = container.corpusCompletenessVerifier,
                 onImportCompleted = { summary ->
                     if (summary.planUpdated) {
                         appScope.launch {

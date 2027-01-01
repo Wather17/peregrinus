@@ -17,8 +17,8 @@ import org.peregrinus.app.data.ReadingRepository
  * Accepts the shared [ReadingRepository] directly so MainActivity can plug in
  * PeregrinusContainer.readingRepository after PR #19 (#6) merges, without touching navigation here.
  *
- * Defaults to [UnverifiedCorpusCompletenessVerifier] until issue #3 provides real
- * authorized ARA manifest/provenance verification.
+ * Defaults to [UnverifiedCorpusCompletenessVerifier]; MainActivity injects the verified
+ * BLIVRE corpus verifier from PeregrinusContainer.
  */
 @Composable
 fun ProgressRoute(

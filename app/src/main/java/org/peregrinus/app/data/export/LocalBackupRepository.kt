@@ -18,8 +18,8 @@ import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
  * Does not change Room schema, existing ReadingRepository methods, or DataStore preferences.
  *
  * Uses the shared [CorpusCompletenessVerifier] from #20, defaulting to fail-closed
- * [UnverifiedCorpusCompletenessVerifier] until issue #3 provides real authorized ARA
- * provenance verification.
+ * [UnverifiedCorpusCompletenessVerifier]; production injects the verified BLIVRE corpus
+ * verifier from PeregrinusContainer.
  */
 class LocalBackupRepository(
     private val database: PeregrinusDatabase,
@@ -31,8 +31,7 @@ class LocalBackupRepository(
      * - Without history/progress: allows plan-only or empty backup with corpus_fingerprint = null
      *   without requiring a corpus or invoking [completenessVerifier].
      * - With history/progress: fails closed unless stored corpus entities exist AND pass
-     *   [completenessVerifier] inside the transaction (default [UnverifiedCorpusCompletenessVerifier]
-     *   until issue #3), validates bounds of ALL events (including reverted) and stored
+     *   [completenessVerifier] inside the transaction, validates bounds of ALL events (including reverted) and stored
      *   completed_ranges before encoding, verifies range coherence, and computes SHA-256 fingerprint
      *   (never includes biblical text or word counts).
      * - Exports reading events in original insertion order (`id ASC`) so `undoLastEvent` (`id DESC`)
@@ -58,7 +57,7 @@ class LocalBackupRepository(
                 if (!completenessVerifier.isVerifiedComplete(corpusEntities)) {
                     return@withTransaction BackupResult.Failure(
                         BackupErrorCode.CORPUS_UNVERIFIED,
-                        "O corpus local não possui verificação de completude ou proveniência ARA autorizada (issue #3).",
+                        "O corpus local não possui verificação de completude ou proveniência BLIVRE.",
                     )
                 }
                 val corpusRefs = corpusEntities.map { it.toBackupCorpusReference() }

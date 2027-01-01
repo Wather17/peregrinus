@@ -1,10 +1,13 @@
 package org.peregrinus.app
 
 import android.content.Context
+import org.peregrinus.app.data.BundledCorpus
 import org.peregrinus.app.data.PeregrinusDatabase
 import org.peregrinus.app.data.ReadingRepository
 import org.peregrinus.app.data.UserPreferencesStore
 import org.peregrinus.app.data.export.LocalBackupRepository
+import org.peregrinus.app.feature.progress.BlivreCorpusCompletenessVerifier
+import org.peregrinus.app.feature.progress.CorpusCompletenessVerifier
 
 /**
  * Single process-wide holder for local persistence dependencies, shared by Today (#7),
@@ -27,6 +30,13 @@ class PeregrinusContainer private constructor(context: Context) {
 
     val userPreferencesStore: UserPreferencesStore by lazy {
         UserPreferencesStore(appContext)
+    }
+
+    val corpusCompletenessVerifier: CorpusCompletenessVerifier =
+        BlivreCorpusCompletenessVerifier
+
+    suspend fun ensureBundledCorpusLoaded() {
+        BundledCorpus.ensureImported(appContext, readingRepository)
     }
 
     companion object {

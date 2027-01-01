@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.peregrinus.app.data.BundledCorpus
 
 private val WEEKDAY_LABELS = listOf(
     1 to ("Seg" to "Segunda-feira"),
@@ -291,6 +292,12 @@ fun PlanConfigScreen(
         }
 
         trailingContent()
+
+        Text(
+            text = BundledCorpus.ATTRIBUTION,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

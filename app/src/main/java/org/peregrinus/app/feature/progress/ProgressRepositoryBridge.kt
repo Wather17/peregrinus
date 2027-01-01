@@ -12,21 +12,21 @@ import org.peregrinus.app.data.ReadingEventEntity
 import org.peregrinus.app.data.ReadingRepository
 
 /**
- * Contract that verifies whether a stored corpus is genuinely complete and backed by an
- * authorized provenance manifest (issue #3).
+ * Contract that verifies whether a stored corpus is genuinely complete and matches the
+ * verified bundled BLIVRE N4 provenance dataset.
  *
  * Designed as a minimal, zero-schema contract reusable by Progress (#8) and future
  * Today (#7) / Plan (#6) integrations after merge.
  *
- * Production MUST default to [UnverifiedCorpusCompletenessVerifier] until issue #3
- * integrates real authorized ARA verification; having 66 book IDs alone never proves completeness.
+ * Production injects [org.peregrinus.app.feature.progress.BlivreCorpusCompletenessVerifier]
+ * through PeregrinusContainer; having 66 book IDs alone never proves completeness.
  */
 fun interface CorpusCompletenessVerifier {
     fun isVerifiedComplete(corpus: List<CorpusVerseEntity>): Boolean
 }
 
 /**
- * Default production verifier while issue #3 remains blocked.
+ * Default fail-closed verifier for callers that do not inject the production verifier.
  * Never treats any stored dataset (even one containing 66 book IDs) as verified/complete.
  */
 object UnverifiedCorpusCompletenessVerifier : CorpusCompletenessVerifier {
@@ -60,8 +60,8 @@ fun ReadingEventEntity.toProgressReadingEvent(): ProgressReadingEvent =
 object ProgressRepositoryBridge {
     /**
      * Reactively computes [ProgressSnapshot] from the shared [ReadingRepository].
-     * Defaults to [UnverifiedCorpusCompletenessVerifier] so no dataset is treated as complete
-     * or authorized ARA until issue #3 provides real manifest/provenance verification.
+     * Defaults to [UnverifiedCorpusCompletenessVerifier] so callers without the injected
+     * BLIVRE verifier stay fail-closed.
      *
      * Reloads corpus metadata on each event emission, preserves coroutine cancellation,
      * and converts storage failures into honest Unavailable states.
@@ -117,7 +117,7 @@ object ProgressRepositoryBridge {
             )
         } else if (!completenessVerifier.isVerifiedComplete(corpusEntities)) {
             ProgressSnapshot.Unavailable(
-                reason = "O dataset carregado não possui verificação de completude ou proveniência ARA autorizada (issue #3). Por transparência, percentuais totais e estimativas ficam indisponíveis.",
+                reason = "O dataset carregado não possui verificação de completude ou proveniência BLIVRE. Por transparência, percentuais totais e estimativas ficam indisponíveis.",
                 availability = CorpusAvailability.INCOMPLETE,
             )
         } else {

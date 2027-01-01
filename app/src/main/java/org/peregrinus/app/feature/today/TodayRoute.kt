@@ -20,8 +20,8 @@ import org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier
  * Reusable Compose route for Tela Hoje (#7).
  * Connects to the shared [ReadingRepository] and [UserPreferencesStore] from PeregrinusContainer,
  * resolves the current calendar day in the device's local [zoneId] (no hardcoded UTC),
- * and defaults to fail-closed [UnverifiedCorpusCompletenessVerifier] until issue #3 provides
- * real authorized ARA provenance verification.
+ * and defaults to fail-closed [UnverifiedCorpusCompletenessVerifier]; MainActivity injects the
+ * verified BLIVRE corpus verifier from PeregrinusContainer.
  */
 @Composable
 fun TodayRoute(

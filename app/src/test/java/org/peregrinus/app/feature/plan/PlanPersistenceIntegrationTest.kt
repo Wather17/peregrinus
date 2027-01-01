@@ -57,7 +57,7 @@ class PlanPersistenceIntegrationTest {
         assertFalse(PlanRepositoryBridge.hasLoadedCorpus(repository))
 
         repository.replaceCorpus(syntheticCorpus())
-        // Default verifier stays fail-closed even when rows exist until issue #3.
+        // Default verifier stays fail-closed even when rows exist; production injects the BLIVRE verifier.
         assertFalse(PlanRepositoryBridge.hasLoadedCorpus(repository))
         // Explicit test-only verifier confirms synthetic corpus availability.
         val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
