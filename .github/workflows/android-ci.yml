@@ -143,7 +143,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - name: Set up Java 21
         uses: actions/setup-java@v6
@@ -166,6 +166,23 @@ jobs:
 
       - name: Build Release APK with R8 and resource shrinking
         run: bash scripts/run-gradle-with-network-retry.sh ./gradlew --no-daemon --max-workers=1 :app:assembleRelease --stacktrace '-Dorg.gradle.jvmargs=-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+
+      - name: Detect release packaging changes in PR
+        id: packaging_changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          CHANGED=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          if echo "$CHANGED" | grep -Eq '^(scripts/(test-release-packaging|resolve-release-version|resolve-debug-version|verify-and-package-release|verify-and-package-debug)\.sh|app/build\.gradle\.kts|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/(main|debug)/res/values/strings\.xml|\.github/workflows/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run release packaging regression test
+        if: github.event_name == 'pull_request' && steps.packaging_changes.outputs.run == 'true'
+        run: bash scripts/test-release-packaging.sh
 
       - name: Upload release reports on failure
         if: failure()
