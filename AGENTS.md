@@ -94,4 +94,5 @@ Ao parar, registre o motivo na issue/PR, indique exatamente o que foi investigad
 Você e o usuário podem adicionar e atualizar notas neste bloco. Registre fatos confirmados e restrições duradouras que precisam ser lembrados antes de agir. Mantenha as notas curtas e use `docs/` para procedimentos e explicações.
 
 <!-- agents:memory:start -->
+- **Gate automatizado obrigatório no GitHub Actions:** o check agregador do GitHub Actions (`.github/workflows/android-ci.yml` — atualmente `android`; `build-and-test` após #25 — aguardado via `gh pr checks <PR> --watch`) é o gate obrigatório para merge em `main`. A execução da bateria completa local de Gradle (`assembleDebug`, `assembleRelease`, `lintDebug`, `koverVerifyDebug`, `testDebugUnitTest`) é **opcional**; localmente, rode apenas validações leves/direcionadas ao escopo alterado (ex.: testes Python de `tools/tests` e `scripts/`, `bash -n`) e delegue o gate Android pesado à CI para poupar CPU, RAM e swap da máquina.
 <!-- agents:memory:end -->
