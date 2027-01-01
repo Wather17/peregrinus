@@ -1,26 +1,31 @@
 name: Android CI
 
 on:
-  pull_request:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  android:
+  tests-and-coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Run offline corpus generator tests
-        run: python3 -m unittest discover -s tools/tests
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -33,11 +38,70 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
 
+      - name: Cache Robolectric Maven artifacts
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-m2-robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-m2-robolectric-
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Run offline corpus generator tests
+        run: python3 -B -m unittest discover -s tools/tests
+
+      - name: Run unit tests and Kover coverage gate
+        run: bash scripts/run-gradle-with-network-retry.sh ./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest :app:koverVerifyDebug :app:koverLogDebug --stacktrace
+
+      - name: Upload test and coverage reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: peregrinus-ci-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/kover/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  lint-and-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
       - name: Confirm no debug key exists before build
         run: test ! -e "$HOME/.android/debug.keystore"
 
-      - name: Run unit tests, lint, and assemble debug APK
-        run: ./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Run Android Lint and build Debug APK
+        run: bash scripts/run-gradle-with-network-retry.sh ./gradlew --no-daemon --max-workers=1 :app:lintDebug :app:assembleDebug --stacktrace '-Dorg.gradle.jvmargs=-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
 
       - name: Verify debug APK is unsigned
         shell: bash
@@ -55,9 +119,81 @@ jobs:
           fi
 
       - name: Upload unsigned debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: peregrinus-debug-apk
           path: app/build/outputs/apk/debug/app-debug-unsigned.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: peregrinus-ci-lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-r8-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Build Release APK with R8 and resource shrinking
+        run: bash scripts/run-gradle-with-network-retry.sh ./gradlew --no-daemon --max-workers=1 :app:assembleRelease --stacktrace '-Dorg.gradle.jvmargs=-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+
+      - name: Upload release reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: peregrinus-ci-release-reports
+          path: app/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  build-and-test:
+    name: build-and-test
+    needs: [tests-and-coverage, lint-and-debug-apk, release-r8-check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Require every CI job to succeed
+        env:
+          TESTS_RESULT: ${{ needs.tests-and-coverage.result }}
+          LINT_RESULT: ${{ needs.lint-and-debug-apk.result }}
+          RELEASE_RESULT: ${{ needs.release-r8-check.result }}
+        run: |
+          if [[ "$TESTS_RESULT" != "success" || \
+                "$LINT_RESULT" != "success" || \
+                "$RELEASE_RESULT" != "success" ]]; then
+            echo "::error::Required Android CI jobs did not all succeed (tests=$TESTS_RESULT, lint=$LINT_RESULT, release=$RELEASE_RESULT)."
+            exit 1
+          fi
+          echo "All required Android CI jobs succeeded."
