@@ -10,10 +10,12 @@ Workflow definido em `.github/workflows/android-ci.yml`, com 3 jobs paralelos (`
 
 1. **`tests-and-coverage`**: `python3 -m unittest discover -s tools/tests`, `:app:testDebugUnitTest`, gate global Kover de 85% (`koverVerifyDebug`) e verificador `scripts/verify_kover_core_data.py` (com suíte `scripts/test_verify_kover_core_data.py`) exigindo 80% de cobertura de linhas em `org/peregrinus/app/data` + `org/peregrinus/app/domain`; relatórios de teste/Kover sobem em falha.
 2. **`lint-and-debug-apk`**: confirma ausência de `$HOME/.android/debug.keystore`, roda `:app:lintDebug :app:assembleDebug`, verifica integridade (`unzip -t`), ausência de assinatura (`apksigner verify` deve falhar) e ausência de `META-INF/*.RSA|DSA|EC|SF|MF` em `app/build/outputs/apk/debug/app-debug-unsigned.apk`; publica `peregrinus-debug-apk` por 7 dias e o relatório de lint em falha.
-3. **`release-r8-check`**: compila `:app:assembleRelease` sem assinatura com `isMinifyEnabled = true`, `isShrinkResources = true` e `app/proguard-rules.pro` (preserva `SourceFile`, `LineNumberTable` e o enum `ThemeMode`); relatórios sobem em falha.
+3. **`release-r8-check`**: compila `:app:assembleRelease` sem assinatura com `isMinifyEnabled = true`, `isShrinkResources = true` e `app/proguard-rules.pro` (preserva `SourceFile`, `LineNumberTable` e o enum `ThemeMode`); em PRs que tocam empacotamento, executa `bash scripts/test-release-packaging.sh`; relatórios sobem em falha.
 4. **`build-and-test`**: agregador que falha se qualquer um dos 3 jobs não retornar `success`.
 
 Os jobs usam `concurrency` (cancela execuções antigas fora da `main`), caches somente leitura em PRs e `scripts/run-gradle-with-network-retry.sh` (exclusivo da CI) para até 3 tentativas em falhas transitórias de rede/HTTP 429.
+
+Os workflows de distribuição [android-release.yml](../.github/workflows/android-release.yml) (tag SemVer) e [android-debug-dist.yml](../.github/workflows/android-debug-dist.yml) (`workflow_dispatch`) só executam com secrets cadastrados manualmente pelo mantenedor e não criam chaves nem releases por conta própria; o roteiro e os comandos estão em [RELEASE.md](RELEASE.md).
 
 ## Matriz de testes
 
@@ -24,7 +26,9 @@ Os jobs usam `concurrency` (cancela execuções antigas fora da `main`), caches 
 | `BundledCorpusIntegrationTest` | Importação do asset BLIVRE N4 em Room: 66 livros, 1.189 capítulos, 31.102 versículos, ordem canônica, total de 697.247 palavras, fingerprint SHA-256, idempotência com histórico e rejeição fail-closed de corpus adulterado/sintético/malformado | **Executado: 3/3 passaram** | Local / GitHub Actions |
 | `PeregrinusAppTest`, `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `ProgressRepositoryIntegrationTest`, `ReadingRepositoryIntegrationTest`, `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest` | Testes existentes Room/DataStore/Compose/Backup | **Executados** | Local / GitHub Actions |
 | Python `tools/tests` | Preparação VPL BLIVRE, contrato/cobertura/determinismo do gerador, ausência de texto | **Executado: 15/15 passaram** | Local / GitHub Actions |
-| Instrumentação (`connectedDebugAndroidTest` / `adb`) | Dispositivo real / emulador Android | **Não executado** (sem emulador/dispositivo neste ambiente) | Validação manual futura |
+| Python `scripts/test_verify_kover_core_data.py` | Verificador Kover de `data/` + `domain/`: contagem por pacote, piso padrão 80%, XML inválido, relatório ausente e `--minimum` inválido | **Executado: 8/8 passaram** | `tests-and-coverage` |
+| `scripts/test-release-packaging.sh` | Resolvers SemVer/debug, rejeição de config parcial no Gradle sem vazamento, keystores descartáveis, build e empacotamento release/debug e negativos | **Executado na CI** | `release-r8-check` (PRs de empacotamento) |
+| `connectedDebugAndroidTest` / `adb` | Dispositivo real / emulador Android | **Não executado** (sem emulador/dispositivo neste ambiente) | Validação manual futura |
 
 Total Android em `:app:testDebugUnitTest`: **133/133 testes** (0 falhas, 0 erros), incluindo `MvpJourneyTest` e `BundledCorpusIntegrationTest`.
 
@@ -55,7 +59,7 @@ Total Android em `:app:testDebugUnitTest`: **133/133 testes** (0 falhas, 0 erros
 
 ## Roteiro para teste manual
 
-> Não instale nem distribua APK sem assinatura em contexto de produção; para instalar manualmente no seu aparelho, assine externamente com sua própria keystore fora do repositório (ver [build.md](build.md)).
+> Não instale nem distribua APK sem assinatura em contexto de produção; para distribuição assinada use os fluxos de [RELEASE.md](RELEASE.md) com suas próprias keystores fora do repositório.
 
 1. **Primeiro arranque com corpus BLIVRE:**
    - Abra **Hoje**: sem plano salvo, confirme orientação para configurar o plano na aba Plano (sem dados fictícios).

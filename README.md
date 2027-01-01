@@ -16,7 +16,7 @@ Especificação completa: [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md). Índice 
 - **Dataset BLIVRE N4 (`#3`):** `app/src/main/assets/corpus.json` contém 66 livros, 1.189 capítulos, 31.102 versículos e 697.247 palavras derivadas da **Bíblia Livre (BLIVRE) 2018.2.0, variante N4**, licenciada sob **CC BY 3.0 Brasil** (ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). A atribuição aparece na aba **Plano**. O app verifica o fingerprint SHA-256 do corpus na inicialização e permanece **fail-closed** se o asset estiver ausente, malformado ou divergente.
 - **ARA não utilizada:** por ser obra protegida da SBB sem licença de mineração/publicação de contagens, a ARA não é baixada nem processada pelo repositório. Quem lê na ARA usa as contagens da BLIVRE como aproximação.
 - **Licenças:** o código do app é MIT (`LICENSE`); o corpus derivado da BLIVRE continua sob CC BY 3.0 BR com atribuição. O corpus não é relicenciado como MIT.
-- **Sem chaves privadas nem releases publicadas.** O build `debug` gera APK **sem assinatura** (`app-debug-unsigned.apk`).
+- **Distribuição assinada manual e opcional.** O build `debug` local e o de PR geram APK **sem assinatura** (`app-debug-unsigned.apk`). Release oficial (tags `vX.Y.Z*`) e Debug de distribuição (`workflow_dispatch`) são workflows separados que exigem 8 secrets cadastrados manualmente pelo mantenedor; o repositório e os agentes nunca geram keystores, secrets nem releases automaticamente ([docs/RELEASE.md](docs/RELEASE.md)).
 
 ## Início rápido
 
@@ -30,7 +30,8 @@ python3 -m unittest discover -s tools/tests
 Guias detalhados:
 
 - Ambiente Android (JDK 21, SDK 36, Gradle 8.13): [docs/android-setup.md](docs/android-setup.md)
-- Build unsigned e preparação para assinatura manual: [docs/build.md](docs/build.md)
+- Build unsigned, Kover e R8: [docs/build.md](docs/build.md)
+- Release oficial, Debug de distribuição, keystores e secrets: [docs/RELEASE.md](docs/RELEASE.md)
 - Origem, licença e geração offline do dataset BLIVRE (`#3`): [docs/dataset.md](docs/dataset.md) e [docs/corpus-generator.md](docs/corpus-generator.md)
 - Avisos de licença e atribuição: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- Gates verificados, testes e roteiro de teste manual: [docs/testing.md](docs/testing.md)
+- Gates verificados (CI paralela com Kover/R8 e empacotamento), testes e roteiro de teste manual: [docs/testing.md](docs/testing.md)
