@@ -5,8 +5,8 @@ Use este índice para ligar guias de uso, decisões e casos de borda do projeto.
 - [Especificação do MVP](PRODUCT_SPEC.md): escopo, direção visual e restrições do produto.
 - [Configurar o ambiente Android](android-setup.md): JDK 21, Android SDK 36, Gradle 8.13 e validações locais.
 - [Build unsigned e assinatura manual](build.md): toolchain fixada, APK sem assinatura e variáveis externas futuras (sem chaves no repo).
-- [Origem e limites do dataset](dataset.md): política sem texto bíblico, bloqueio legal ARA (`#3`), preparação legítima e fixtures sintéticas.
-- [Gerador local de contagens por versículo](corpus-generator.md): contrato JSON v1, manifesto de limites, uso offline e fixture exclusivamente sintética.
+- [Origem e limites do dataset](dataset.md): BLIVRE N4 (CC BY 3.0 BR), procedência, checksums, geração offline e política sem texto bíblico.
+- [Gerador local de contagens por versículo](corpus-generator.md): contrato JSON v1, preparação VPL da BLIVRE, manifesto de limites, uso offline e fixture sintética.
 - [Algoritmo adaptativo](algorithm.md): distribuição por palavras, indivisibilidade de versículos e casos de borda.
 - [Persistência local](persistence.md): schema Room v1, normalização, desfazer, migrações e DataStore.
 - [Configuração do plano e escala 12×36](plan-schedule.md): recorrência semanal e cíclica 12×36, integração com `AdaptivePlanner`, persistência Room/DataStore e navegação da aba Plano.

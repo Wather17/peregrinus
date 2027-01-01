@@ -79,8 +79,9 @@ import org.robolectric.RuntimeEnvironment
  * Room SQLite database files, DataStore files, LocalBackupRepository, BackupStreamIo,
  * and synthetic test-only fixtures.
  *
- * Production ALWAYS defaults to [org.peregrinus.app.feature.progress.UnverifiedCorpusCompletenessVerifier]
- * until issue #3 integrates authorized ARA provenance verification.
+ * Production MainActivity loads and verifies the bundled BLIVRE N4 word-count corpus via
+ * [org.peregrinus.app.feature.progress.BlivreCorpusCompletenessVerifier]. Callers without the
+ * bundled corpus/verifier remain fail-closed.
  * Does NOT claim real device validation, TalkBack audio, or native Android SAF picker UI.
  */
 @RunWith(RobolectricTestRunner::class)

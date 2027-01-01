@@ -6,7 +6,7 @@ Este documento descreve a parte desacoplada da issue #7 (`feature/today`), prepa
 
 | Estado | Comportamento |
 | :--- | :--- |
-| `NO_CORPUS` | Dataset ausente ou incompleto: oculta métricas, progresso, estimativas e formulário de registro (zero recomendação fictícia, sem alegação ARA). |
+| `NO_CORPUS` | Dataset ausente ou incompleto: oculta métricas, progresso, estimativas e formulário de registro (zero recomendação fictícia). |
 | `NO_PLAN` | Exibe progresso real do corpus carregado (se houver) e orienta configurar o plano na aba Plano. |
 | `ACTIVE` | Mostra aviso discreto se `recalculated = true`, progresso geral, esforço (`palavras` + `~min` se `showEstimatedTime = true`) e checklist preservando **todas** as múltiplas faixas não contíguas da data. |
 | `REST_DAY` | Dia de folga (sem culpa/penalidade), informando a próxima data agendada quando disponível. |
@@ -34,20 +34,20 @@ Este documento descreve a parte desacoplada da issue #7 (`feature/today`), prepa
   - Combina reativamente `ReadingRepository.observePlan()`, `observeCompletedRanges()`, `observeReadingEvents()` e `UserPreferencesStore.preferences` (`showEstimatedTime`), convertendo `ReadingPlanEntity` via `toPlanConfiguration()` (`#19`).
   - `recordSegment` e `recordManualReading` validam limites, datas futuras proibidas e não duplicam registros (`AlreadyRead` não insere nova linha em `reading_events`).
   - `undoEvent(eventId)` delega a `ReadingRepository.undoEvent(eventId)` e recomputa o plano automaticamente.
-  - **Fail-closed compartilhado (`#20`):** usa `CorpusCompletenessVerifier` com default `UnverifiedCorpusCompletenessVerifier` (`false` até `#3`); tanto `observeTodayState` quanto `recordSegment` e `recordManualReading` bloqueiam leitura/gravação quando o corpus não está verificado.
+  - **Fail-closed compartilhado:** usa `CorpusCompletenessVerifier` com default `UnverifiedCorpusCompletenessVerifier`; produção injeta `BlivreCorpusCompletenessVerifier` via `PeregrinusContainer`. Tanto `observeTodayState` quanto `recordSegment` e `recordManualReading` bloqueiam leitura/gravação quando o corpus não está verificado.
 - `TodayRoute(repository, preferencesStore, ...)`: rota Compose conectada na aba **Hoje** de `MainActivity.kt` usando o `PeregrinusContainer` único (preservando **Plano** e **Progresso**), com:
   - resolução da data atual no fuso horário local do dispositivo (`zoneId = ZoneId.systemDefault()`, sem UTC fixo) via `TodayRepositoryBridge.localEpochDay(clockMillis(), zoneId)`;
   - proteção contra double-submit, `draftRevision` contra corrida entre digitação e salvamento assíncrono e preservação de `CancellationException`.
 
 Alinhamento mínimo em **Plano** (`#6`):
 
-- `PlanRepositoryBridge.hasLoadedCorpus(repository, completenessVerifier = UnverifiedCorpusCompletenessVerifier)` passou a usar o mesmo verificador fail-closed compartilhado de `#20`, evitando sinalizar corpus disponível sem comprovação.
+- `PlanRepositoryBridge.hasLoadedCorpus(repository, completenessVerifier = UnverifiedCorpusCompletenessVerifier)` passou a usar o mesmo verificador compartilhado; `MainActivity` injeta o verificador BLIVRE do container, evitando sinalizar corpus disponível sem comprovação.
 
-Pendente após desbloqueio de `#3`:
+Integração com o corpus (`#3`):
 
-1. Quando `#3` for resolvida com fonte ARA autorizada, injetar o verificador real no composition root (`PeregrinusContainer`).
+- `BundledCorpus.ensureImported` carrega/valida `app/src/main/assets/corpus.json` no arranque; `MainActivity` injeta `BlivreCorpusCompletenessVerifier` em `TodayRoute`, `ProgressRoute`, Plano e Backup.
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`TodayLogicTest`, `TodayPlanPresenterTest` e suítes de `#4`/`#6`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Compose/Robolectric), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`TodayLogicTest`, `TodayPlanPresenterTest` e suítes de `#4`/`#6`) executados localmente e na CI com fixtures sintéticas.
+- `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Compose/Robolectric), `BundledCorpusIntegrationTest`, `lintDebug` e `assembleDebug` executados localmente e na CI.

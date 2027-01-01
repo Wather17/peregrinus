@@ -179,7 +179,7 @@ class PeregrinusAppTest {
 
             composeRule.setContent { ProgressRoute(repository = repository) }
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("issue #3", substring = true)
+                composeRule.onAllNodesWithText("proveniência BLIVRE", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -237,7 +237,7 @@ class PeregrinusAppTest {
                 )
             }
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("issue #3", substring = true)
+                composeRule.onAllNodesWithText("proveniência BLIVRE", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -265,7 +265,7 @@ class PeregrinusAppTest {
         val prefsStore = UserPreferencesStore(
             PreferenceDataStoreFactory.create(scope = prefsScope) { prefsFile },
         )
-        // Explicit test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+        // Explicit test-only verifier for synthetic fixtures; production injects the BLIVRE verifier from PeregrinusContainer.
         val syntheticVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
         val rioBranco = ZoneId.of("America/Rio_Branco") // UTC-5
         // 2024-03-05T02:00:00Z is still 2024-03-04T21:00:00-05:00 locally.

@@ -95,7 +95,7 @@ class TodayRepositoryIntegrationTest {
         assertFalse(unverifiedState.hasCorpus)
         assertTrue(unverifiedState.recommendedSegments.isEmpty())
         assertNull(unverifiedState.estimatedMinutes)
-        assertTrue(unverifiedState.feedbackMessage!!.contains("issue #3"))
+        assertTrue(unverifiedState.feedbackMessage!!.contains("BLIVRE"))
 
         // Recording recommended segment OR manual reading MUST stay blocked when verifier is default fail-closed.
         val blockedSegment = TodayRepositoryBridge.recordSegment(
@@ -125,7 +125,7 @@ class TodayRepositoryIntegrationTest {
             recordedAtEpochMillis = 1_000L,
         )
         assertTrue(blockedManual is TodayRecordingOutcome.Invalid)
-        assertEquals("Dataset indisponível ou não verificado (issue #3).", (blockedManual as TodayRecordingOutcome.Invalid).feedback)
+        assertEquals("Dataset indisponível ou não verificado.", (blockedManual as TodayRecordingOutcome.Invalid).feedback)
         assertTrue(repository.observeReadingEvents().first().isEmpty())
     }
 

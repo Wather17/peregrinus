@@ -47,10 +47,10 @@ Quando há qualquer evento (inclusive revertido) ou intervalo concluído, `corpu
 
 ## Política fail-closed (verificador compartilhado `#20`)
 
-`LocalBackupRepository` usa o contrato compartilhado `CorpusCompletenessVerifier` do `#20` (com default fail-closed `UnverifiedCorpusCompletenessVerifier` até a issue `#3`), avaliando diretamente as entidades `CorpusVerseEntity` vivas dentro da transação Room — sem duplicar lógica de verificação. `BackupJsonCodec.validateForImport(...)` mantém o ponto de injeção puro (sem dependência Android) para testes isolados do codec.
+`LocalBackupRepository` usa o contrato compartilhado `CorpusCompletenessVerifier` (default fail-closed `UnverifiedCorpusCompletenessVerifier`; produção injeta `BlivreCorpusCompletenessVerifier` via `PeregrinusContainer`), avaliando diretamente as entidades `CorpusVerseEntity` vivas dentro da transação Room — sem duplicar lógica de verificação. `BackupJsonCodec.validateForImport(...)` mantém o ponto de injeção puro (sem dependência Android) para testes isolados do codec.
 
 - Sem progresso/histórico: permitido sem corpus.
-- Com progresso/histórico: exige `corpus_fingerprint`, corpus local presente, verificação positiva de completude/proveniência (`CORPUS_UNVERIFIED` por padrão), correspondência exata do SHA-256 (`FINGERPRINT_MISMATCH`) e todos os ordinais dentro dos limites (`RANGE_OUT_OF_BOUNDS`).
+- Com progresso/histórico: exige `corpus_fingerprint`, corpus local presente, verificação positiva de completude/proveniência (`CORPUS_UNVERIFIED` quando não verificado), correspondência exata do SHA-256 (`FINGERPRINT_MISMATCH`) e todos os ordinais dentro dos limites (`RANGE_OUT_OF_BOUNDS`).
 
 ## Camada transacional Room (`LocalBackupRepository` — implementada)
 
@@ -84,11 +84,11 @@ Regras implementadas em `LocalBackupRepository`:
 - **`BackupActionsSection` / `BackupActionsContent`:** usa `ActivityResultContracts.CreateDocument("application/json")` e `ActivityResultContracts.OpenDocument()` (`arrayOf("application/json")`), acessando exclusivamente a `Uri` escolhida pelo usuário via `ContentResolver` (nenhuma permissão ampla no `AndroidManifest.xml`), com `contentDescription` no indicador de progresso e `LiveRegionMode.Polite` no feedback. Na exportação, o arquivo de saída só é aberto após `exportBackup` retornar `Success`.
 - **Coerência pós-importação:** conectada no slot `trailingContent` de `PlanConfigScreen` dentro de `PlanRoute` (`MainActivity.kt`), preservando **Hoje**, **Progresso** e a guarda de corrida `draftRevision`/`submittedRevision` do `#19`. Quando `summary.planUpdated == true`, `PlanConfigStateHolder.onExternalPlanImported(...)` sincroniza os campos do formulário com o plano recém-importado e incrementa `draftRevision` para proteger contra saves antigos em voo.
 
-## Pendente após desbloqueio de `#3`
+## Integração com o corpus BLIVRE (`#3`)
 
-1. Quando `#3` for resolvida com fonte ARA autorizada, injetar o `CorpusCompletenessVerifier` real no composition root (`PeregrinusContainer`).
+1. `MainActivity` carrega o corpus BLIVRE verificado e injeta `BlivreCorpusCompletenessVerifier` em `BackupActionsSection`; o default continua fail-closed (`UnverifiedCorpusCompletenessVerifier`).
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`RangeNormalizerTest`, `BackupJsonCodecTest`, `BackupStreamIoTest`, `BackupActionsStateHolderTest`, `PlanConfigStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest`, `PeregrinusAppTest` (Room/Robolectric/Compose), `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit (`RangeNormalizerTest`, `BackupJsonCodecTest`, `BackupStreamIoTest`, `BackupActionsStateHolderTest`, `PlanConfigStateHolderTest`) executados localmente e na CI com fixtures sintéticas.
+- `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest`, `PeregrinusAppTest` (Room/Robolectric/Compose), `lintDebug` e `assembleDebug` executados localmente e na CI.

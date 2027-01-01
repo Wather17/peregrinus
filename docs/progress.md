@@ -5,7 +5,7 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 ## Estado indisponível (sem corpus ou incompleto)
 
 - Se o corpus estiver vazio (`MISSING`), explicitamente incompleto (`corpusComplete = false`) ou contiver dados/intervalos inválidos, `ProgressCalculator.calculate(...)` retorna `ProgressSnapshot.Unavailable`.
-- Nenhum percentual, contagem de fixture ou estimativa é exibido nesse estado; não há afirmação sobre dados ARA reais enquanto a issue #3 estiver bloqueada.
+- Nenhum percentual, contagem de fixture ou estimativa é exibido nesse estado; o corpus BLIVRE real só é exibido quando o asset empacotado é importado e o fingerprint SHA-256 é verificado.
 
 ## Métricas e agregações
 
@@ -37,17 +37,17 @@ Este documento descreve a parte desacoplada da issue #8 (`feature/progress`), pr
 - `ProgressRepositoryBridge`:
   - Converte `CorpusVerseEntity` e `ReadingEventEntity` para os DTOs puros de `ProgressCalculator` (zero mudança de schema Room).
   - `observeProgress(repository, todayEpochDay, ...)` recalcula o `ProgressSnapshot` reativamente a cada emissão de `observeReadingEvents()`, recarregando `getCorpusVerses()` e preservando `CancellationException`.
-  - **Contrato explícito de completude/proveniência (`CorpusCompletenessVerifier`):** ter `66` IDs de livros (ex.: 1 linha por livro) **não** prova completude nem autorização ARA. Em produção, `observeProgress` e `ProgressRoute` usam **`UnverifiedCorpusCompletenessVerifier` por padrão** (sempre retorna `false` até a issue `#3` fornecer verificação real com manifesto autorizado). Assim, banco vazio retorna `Unavailable(MISSING)` e qualquer dataset não verificado (inclusive com 66 livros) retorna `Unavailable(INCOMPLETE)` sem percentual nem estimativa.
+  - **Contrato explícito de completude/proveniência (`CorpusCompletenessVerifier`):** ter `66` IDs de livros (ex.: 1 linha por livro) **não** prova completude nem proveniência. Em produção, `MainActivity` injeta **`BlivreCorpusCompletenessVerifier`** (fingerprint SHA-256 do corpus BLIVRE N4) em `observeProgress`/`ProgressRoute`; chamadores sem injeção continuam com **`UnverifiedCorpusCompletenessVerifier`** por padrão (sempre `false`). Assim, banco vazio retorna `Unavailable(MISSING)` e qualquer dataset não verificado (inclusive com 66 livros) retorna `Unavailable(INCOMPLETE)` sem percentual nem estimativa.
   - Verificadores/fakes que retornam `true` são permitidos **exclusivamente em testes sintéticos** via injeção explícita (`completenessVerifier`).
   - Reusável pelas telas **Hoje** (`#7`) e **Plano** (`#6`) após merge.
   - Falhas de leitura/banco são convertidas em `Unavailable(INCOMPLETE)` honesto.
-- `ProgressRoute(repository = ...)`: conectada na aba **Progresso** de `MainActivity.kt` usando o `PeregrinusContainer.readingRepository` compartilhado (preservando **Plano** e o placeholder de **Hoje** para `#7`), com `LocalDate.now().toEpochDay()` e `UnverifiedCorpusCompletenessVerifier` por padrão.
+- `ProgressRoute(repository = ...)`: conectada na aba **Progresso** de `MainActivity.kt` usando o `PeregrinusContainer.readingRepository` e o verificador BLIVRE compartilhado, com `LocalDate.now().toEpochDay()`.
 
-Pendente apenas após desbloqueio da issue `#3`:
+Integração com o corpus (`#3`):
 
-1. Quando a issue `#3` for resolvida pelo mantenedor com fonte ARA autorizada, implementar o `CorpusCompletenessVerifier` real (conferindo manifesto e proveniência verificados) e injetá-lo no composition root (`PeregrinusContainer`).
+1. `BundledCorpus.ensureImported` importa/valida o asset BLIVRE N4 no arranque e `MainActivity` injeta `BlivreCorpusCompletenessVerifier` no container.
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/progress/ProgressCalculatorTest.kt` executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados e fixtures sintéticas (zero rede/Gradle, zero ARA).
-- `ProgressRepositoryIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android de `MainActivity.kt` / `ProgressRoute.kt` / `ProgressScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central).
+- Testes puros Kotlin/JUnit em `app/src/test/java/org/peregrinus/app/feature/progress/ProgressCalculatorTest.kt` executados localmente e na CI com fixtures sintéticas.
+- `ProgressRepositoryIntegrationTest`, `BundledCorpusIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android, `lintDebug` e `assembleDebug` executados localmente e na CI.

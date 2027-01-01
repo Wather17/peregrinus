@@ -25,7 +25,7 @@ class ProgressRepositoryIntegrationTest {
     private val millisPerDay = 86_400_000L
     private val today = 19_792L // 2024-03-10
 
-    // Test-only verifier for synthetic fixtures; production defaults to UnverifiedCorpusCompletenessVerifier.
+    // Test-only verifier for synthetic fixtures; production injects the BLIVRE verifier from PeregrinusContainer.
     private val syntheticTestVerifier = CorpusCompletenessVerifier { it.isNotEmpty() }
 
     @Before
@@ -100,7 +100,7 @@ class ProgressRepositoryIntegrationTest {
         assertTrue(snapshot is ProgressSnapshot.Unavailable)
         val unavailable = snapshot as ProgressSnapshot.Unavailable
         assertEquals(CorpusAvailability.INCOMPLETE, unavailable.availability)
-        assertTrue(unavailable.reason.contains("#3"))
+        assertTrue(unavailable.reason.contains("BLIVRE"))
     }
 
     @Test

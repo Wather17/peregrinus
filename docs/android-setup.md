@@ -26,6 +26,6 @@ python3 -m unittest discover -s tools/tests
 ./gradlew --no-daemon --max-workers=1 :app:assembleDebug
 ```
 
-O app atual já inclui persistência local Room v1 + DataStore, as três abas (**Hoje**, **Progresso**, **Plano**), escala **12×36**, verificação fail-closed (`UnverifiedCorpusCompletenessVerifier`) e exportação/importação JSON v1 via SAF. O manifesto desativa backup automático do Android (`android:allowBackup="false"`), não declara permissão de rede nem permissões amplas de armazenamento.
+O app atual já inclui persistência local Room v1 + DataStore, as três abas (**Hoje**, **Progresso**, **Plano**), escala **12×36**, o corpus verificado da **Bíblia Livre (BLIVRE) N4** com verificação de fingerprint SHA-256 e exportação/importação JSON v1 via SAF. O manifesto desativa backup automático do Android (`android:allowBackup="false"`), não declara permissão de rede nem permissões amplas de armazenamento.
 
 Como `debug` define `signingConfig = null`, o APK de desenvolvimento é gerado **sem assinatura** em `app/build/outputs/apk/debug/app-debug-unsigned.apk`. Detalhes de verificação e assinatura manual futura estão em [build.md](build.md).

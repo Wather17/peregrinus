@@ -1,6 +1,6 @@
 # Motor de plano adaptativo
 
-Esta implementação define um núcleo Kotlin puro e determinístico. Ela consome linhas do corpus com `bookId` estável, `bookOrder`, capítulo, versículo, contagem positiva de palavras e ordinal canônico contíguo. O adaptador para o schema do dataset deverá ser feito quando a dependência #2 estiver integrada.
+Esta implementação define um núcleo Kotlin puro e determinístico. Ela consome linhas do corpus com `bookId` estável, `bookOrder`, capítulo, versículo, contagem positiva de palavras e ordinal canônico contíguo. O corpus BLIVRE N4 versionado em `app/src/main/assets/corpus.json` já é carregado e convertido para esse contrato pelo app.
 
 ## Contrato
 
@@ -27,7 +27,7 @@ O domínio usa `java.time.LocalDate` e `java.time.DayOfWeek` conforme o contrato
 
 ## Teste e estado da validação
 
-Os testes em `app/src/test/java/org/peregrinus/app/domain/AdaptivePlannerTest.kt` usam apenas corpus sintético rotulado (nunca texto bíblico ou contagens ARA), cobrindo:
+Os testes em `app/src/test/java/org/peregrinus/app/domain/AdaptivePlannerTest.kt` usam apenas corpus sintético rotulado (nunca texto bíblico ou contagens reais), cobrindo:
 
 - múltiplos intervalos não contíguos no mesmo dia sem atravessar lacunas concluídas;
 - versículo maior que `dailyWordLimit` retornando `minimumDailyWordLimit` sem `suggestedEndDate` enganoso (e liberando quando já lido);
@@ -35,4 +35,4 @@ Os testes em `app/src/test/java/org/peregrinus/app/domain/AdaptivePlannerTest.kt
 - prazo vencido em dia não selecionado agendando no próximo dia válido com e sem margem;
 - ano bissexto (`2024-02-29`), reserva por margem, normalização e rejeição de corpus vazio/não canônico.
 
-No AGY Remote (`devbox`), a execução Gradle continua bloqueada por `HTTP/2 429` no Maven Central (`repo.maven.apache.org`) ao resolver `com.google.devtools.ksp:2.2.21-2.0.4`. A validação real de testes unitários, `lintDebug` e `assembleDebug` deve ocorrer em ambiente com acesso completo às dependências (Codex Cloud / CI).
+Os testes unitários e as validações Android (`testDebugUnitTest`, `lintDebug`, `assembleDebug`) são executados localmente e na CI `Android CI`.

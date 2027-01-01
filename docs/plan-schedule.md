@@ -34,7 +34,7 @@ Exemplo com âncora `2024-03-04`:
 
 - `PlanFormState` diferencia claramente **nenhum plano salvo** (`savedConfig == null`) de **rascunho inválido** (`errors.isNotEmpty()`).
 - Entradas inválidas (data malformada, `2023-02-29`, fim < início, zero dias selecionados, padrão cíclico inválido, velocidade/limite ≤ 0, margem fora de `0..90%` ou não finita) geram mensagens por campo e **nunca apagam `savedConfig`**.
-- `corpusLoaded` inicia como `false`: a tela exibe aviso honesto de que não há dataset carregado (nenhum corpus simulado nem alegação ARA).
+- `corpusLoaded` inicia como `false`: sem corpus verificado a tela exibe aviso honesto de que não há dataset carregado; com o corpus BLIVRE empacotado (`#3`), o container injeta `BlivreCorpusCompletenessVerifier` e o aviso desaparece após a importação verificada.
 
 ## Integração com `AdaptivePlanner` (concluída após PR #16)
 
@@ -51,9 +51,9 @@ Exemplo com âncora `2024-03-04`:
 - `PlanConfigStateHolder`: controlador de estado puro que hidrata o plano salvo, preserva rascunhos não salvos durante emissões do banco, rejeita entradas inválidas antes de chamar `savePlan` e mantém `savedConfig` intacto em erro de validação ou persistência.
 - `PlanRepositoryBridge`: conecta a aba **Plano** a `ReadingRepository.observePlan()`, `getCorpusVerses().isNotEmpty()` e `savePlan()` (que altera apenas `reading_plans`, preservando `completed_ranges` e `reading_events`), além de `UserPreferencesStore` (`themeMode` e `showEstimatedTime`).
 - `MainActivity`: integra **exclusivamente** a aba **Plano** e aplica `ThemeMode` em `PeregrinusTheme`; as abas **Hoje** e **Progresso** permanecem preservadas para `#7` e `#8`.
-- **No-corpus honesto:** sem dataset importado, `corpusLoaded = false` e a tela exibe aviso explícito sem simular progresso ou dados ARA.
+- **No-corpus honesto:** sem corpus verificado, `corpusLoaded = false` e a tela exibe aviso explícito sem simular progresso; com o corpus BLIVRE N4 verificado, a atribuição aparece no rodapé da aba Plano.
 
 ## Estado da validação
 
-- Testes puros Kotlin/JUnit (`AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest` e `PlanConfigStateHolderTest`) executados com Kotlin 1.9.22 + JUnit 4.13.2 pré-instalados (zero rede/Gradle).
-- `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android de `MainActivity.kt` / `PlanConfigScreen.kt`, `lintDebug` e `assembleDebug` estão **NOT RUN** no AGY Remote (`HTTP/2 429` no Maven Central para KSP `2.2.21-2.0.4`).
+- Testes puros Kotlin/JUnit (`AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest` e `PlanConfigStateHolderTest`) executados localmente e na CI.
+- `PlanPersistenceIntegrationTest`, `PeregrinusAppTest` (Robolectric/Compose), compilação Android, `lintDebug` e `assembleDebug` executados localmente e na CI.

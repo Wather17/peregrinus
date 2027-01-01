@@ -2,7 +2,7 @@
 
 Este documento registra o estado honesto dos testes do MVP, separando o que foi **executado**, o que está **preparado** e o que **não é observável** em Robolectric/CI (exigindo `adb`/dispositivo físico).
 
-> Fixtures utilizadas nos testes são **exclusivamente sintéticas**. A fonte ARA real (`#3`) permanece bloqueada; em produção o app usa `UnverifiedCorpusCompletenessVerifier` (fail-closed).
+> Os testes de regras usam fixtures sintéticas. O teste de integração do corpus usa exclusivamente o corpus derivado da BLIVRE N4 (`app/src/main/assets/corpus.json`, apenas contagens de palavras, sem texto bíblico). A ARA não é usada.
 
 ## Gates da CI (`Android CI`)
 
@@ -18,70 +18,66 @@ Workflow definido em `.github/workflows/android-ci.yml`:
 
 | Suíte | Escopo | Status verificado | Gate responsável |
 | :--- | :--- | :--- | :--- |
-| `AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest`, `PlanConfigStateHolderTest`, `ProgressCalculatorTest`, `TodayLogicTest`, `TodayPlanPresenterTest`, `RangeNormalizerTest` | Regras puras de planejamento, calendário 12×36, progresso ponderado, hoje e normalização | **Executado** (JVM local e CI) | Local / GitHub Actions |
-| `MvpJourneyTest` (`app/src/test/java/org/peregrinus/app/journey/`) | Jornada integrada Compose/Robolectric com rotas e repositórios reais, Room/DataStore em arquivo (reopen offline), no-corpus padrão, recálculo, progresso ponderado, `DEADLINE_PASSED`/`COMPLETE`, **export/import via `LocalBackupRepository` + `BackupStreamIo` + rollback**, tema escuro, `fontScale = 1.5f` e rótulos semânticos | **Executado: 6/6 passaram** (incluídos na suíte Android com 130/130 testes totais) | Local / GitHub Actions |
-| `PeregrinusAppTest`, `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `ProgressRepositoryIntegrationTest`, `ReadingRepositoryIntegrationTest`, `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest` | Testes existentes Room/DataStore/Compose/Backup | **Executados**: suíte total com `MvpJourneyTest` teve 130/130 | Local / GitHub Actions |
+| `AdaptivePlannerTest`, `ReadingScheduleTest`, `AdaptivePlannerScheduleTest`, `PlanConfigStateHolderTest`, `ProgressCalculatorTest`, `TodayLogicTest`, `TodayPlanPresenterTest`, `RangeNormalizerTest` | Regras puras de planejamento, calendário 12×36, progresso ponderado, hoje e normalização | **Executado** (local e CI) | Local / GitHub Actions |
+| `MvpJourneyTest` (`app/src/test/java/org/peregrinus/app/journey/`) | Jornada integrada Compose/Robolectric com rotas e repositórios reais, Room/DataStore em arquivo (reopen offline), recálculo, progresso ponderado, `DEADLINE_PASSED`/`COMPLETE`, export/import e rollback, tema escuro, `fontScale = 1.5f` e rótulos semânticos; caminhos sem corpus/verificador continuam fail-closed | **Executado: 6/6 passaram** | Local / GitHub Actions |
+| `BundledCorpusIntegrationTest` | Importação do asset BLIVRE N4 em Room: 66 livros, 1.189 capítulos, 31.102 versículos, ordem canônica, total de 697.247 palavras, fingerprint SHA-256, idempotência com histórico e rejeição fail-closed de corpus adulterado/sintético/malformado | **Executado: 3/3 passaram** | Local / GitHub Actions |
+| `PeregrinusAppTest`, `TodayRepositoryIntegrationTest`, `PlanPersistenceIntegrationTest`, `ProgressRepositoryIntegrationTest`, `ReadingRepositoryIntegrationTest`, `BackupRepositoryIntegrationTest`, `BackupActionsComposeTest` | Testes existentes Room/DataStore/Compose/Backup | **Executados** | Local / GitHub Actions |
+| Python `tools/tests` | Preparação VPL BLIVRE, contrato/cobertura/determinismo do gerador, ausência de texto | **Executado: 15/15 passaram** | Local / GitHub Actions |
 | Instrumentação (`connectedDebugAndroidTest` / `adb`) | Dispositivo real / emulador Android | **Não executado** (sem emulador/dispositivo neste ambiente) | Validação manual futura |
 
-## Estado verificado dos gates
-
-| Referência | Escopo | Resultado verificado |
-| :--- | :--- | :--- |
-| **`main` (`bee038e`, após PR `#23` / `#10`)** | Jornada MVP offline + acessibilidade + infraestrutura de CI | **130/130** testes Android + **10/10** Python + `lintDebug` + `assembleDebug` unsigned; CI `Android CI` verde |
-| **Workflow `Android CI` (GitHub Actions)** | CI remota | **Ativo**; execução verde no PR `#23` (`run 53061764740`) |
-| **Build local** | Validação reproduzível em JDK 21 / Android SDK 36 | Mesmos 130 testes, lint, build unsigned e verificação `apksigner`/`unzip` verdes |
-| **Instrumentação (`connectedDebugAndroidTest` / `adb`)** | Emulador / dispositivo físico | **Não executado** (sem `adb`/dispositivo) |
+Total Android em `:app:testDebugUnitTest`: **133/133 testes** (0 falhas, 0 erros), incluindo `MvpJourneyTest` e `BundledCorpusIntegrationTest`.
 
 ## O que `MvpJourneyTest` cobre (sem alterar código de produção)
 
 1. **`defaultProductionPathsRemainFailClosedWithoutCorpusOrWithUnverifiedSixtySixBooks`:** valida `PeregrinusApp()` (Hoje, Progresso e Plano com seção **Backup local (JSON)** visível, sem `%`, sem recomendações e sem formulário de registro) e `PlanRepositoryBridge.hasLoadedCorpus` retornando `false` mesmo com 66 livros sintéticos não verificados.
 2. **`createEditPlanTo12x36AndReopenFileBackedStorageOfflinePreservesHistoryAndPreferences`:** cria plano semanal, altera para escala **12×36**, salva preferências (`ThemeMode.DARK`, `showEstimatedTime = false`), fecha e reabre Room SQLite **em arquivo** + DataStore **em arquivo** confirmando persistência offline sem perder histórico.
-3. **`endToEndJourneyRecordsRecalculatesShowsWeightedProgressReopensAndUndoes`:** usa verificador sintético explícito **somente no teste**, fuso `America/Rio_Branco` (`UTC-5` em `2024-03-05T02:00:00Z` → `2024-03-04` local), registra `synthetic_a 1:2` (`50/500 = 10.0%`), valida recálculo em Hoje e capítulo **Parcial** em Progresso, reabre banco/DataStore do disco e desfaz (`Desfazer` → `0.0%`).
+3. **`endToEndJourneyRecordsRecalculatesShowsWeightedProgressReopensAndUndoes`:** usa verificador sintético explícito **somente no teste**, fuso `America/Rio_Branco` (`UTC-5`), registra `synthetic_a 1:2` (`50/500 = 10.0%`), valida recálculo em Hoje e capítulo **Parcial** em Progresso, reabre banco/DataStore do disco e desfaz (`Desfazer` → `0.0%`).
 4. **`overdueAndCompletedStatesRenderHonestCopyWithoutFalseNoReadingDays`:** valida `DEADLINE_PASSED` (`"Prazo vencido — redistribuído"`, sem `"Sem dias de leitura"`) e `COMPLETE` (`"Plano concluído"`, `100.0%`).
 5. **`darkThemeAndLargeFontScalePreserveVerifiableSemanticLabelsAndControls`:** valida `contentDescription` verificáveis e alcance por rolagem em `TodayScreen`, `ProgressScreen` e `PlanConfigScreen` (incluindo `BackupActionsContent`) sob tema escuro e `fontScale = 1.5f`.
-6. **`backupExportImportRoundTripAfterReopenPreservesPlanProgressUndoAndRollsBackOnError`:**
-   - Exportação com verificador default fail-closed falha (`CORPUS_UNVERIFIED`) sem gerar arquivo.
-   - Exporta plano **12×36** + leitura recente (`0..0`, `100` palavras) + leitura **retroativa inserida por último** (`1..1`, `50` palavras) via `LocalBackupRepository` + `BackupStreamIo.writeUtf8` em arquivo temporário.
-   - Abre segundo banco Room **em arquivo** com dados prévios, lê via `BackupStreamIo.readUtf8Bounded`, confirma que verificador default falha fechado (`CORPUS_UNVERIFIED`), confirma que importação sem confirmação retorna `OVERWRITE_CONFIRMATION_REQUIRED` preservando o banco, guarda o payload exato em `BackupActionsStateHolder`, confirma com o mesmo `rawJson` e reabre o banco do disco.
-   - Valida plano 12×36 restaurado, progresso ponderado `30.0%` (`150/500` palavras, `Cap. 1: Lido`) em `ProgressRoute`, `undoLastEvent()` revertendo exatamente o evento retroativo (`20.0%`, `Cap. 1: Parcial`) e rollback integral via trigger SQLite (`STORAGE_ERROR`) preservando plano, intervalos e eventos intactos.
+6. **`backupExportImportRoundTripAfterReopenPreservesPlanProgressUndoAndRollsBackOnError`:** exportação fail-closed sem verificador; exporta/importa plano **12×36** + leituras recente/retroativa com verificador sintético; confirma `CORPUS_UNVERIFIED` no default, `OVERWRITE_CONFIRMATION_REQUIRED`, restauração de `30.0%`, `undoLastEvent()` para `20.0%` e rollback integral via trigger SQLite (`STORAGE_ERROR`).
+
+## O que `BundledCorpusIntegrationTest` cobre
+
+- `app/src/main/assets/corpus.json` não contém campo `text` nem referência à ARA.
+- `BundledCorpus.ensureImported` lê o asset real, importa para Room e valida: 66 livros, 1.189 capítulos, 31.102 versículos, ordinais contíguos, ordem canônica, primeiro `genesis 1:1`, último `revelation 22:21` e total de 697.247 palavras.
+- `BlivreCorpusCompletenessVerifier` aceita o corpus esperado e rejeita corpus sintético, vazio ou com um único `word_count` adulterado; `PlanRepositoryBridge.hasLoadedCorpus` só retorna `true` com o verificador real injetado.
+- Reimportar é idempotente e preserva `reading_events`/`completed_ranges` existentes.
 
 ## Limitações conhecidas e o que Robolectric/CI não comprovam
 
-- **Dataset ARA (`#3`):** bloqueado por autorização/licença. Nenhum teste atual valida contagens ARA reais; o app permanece fail-closed em produção.
+- **Dataset BLIVRE N4 (`#3`):** contagens derivadas de licença aberta (CC BY 3.0 BR); 15 referências marcadas como `—` na N4 entram com `word_count = 1`. Quem lê na ARA usa uma aproximação de esforço.
 - **Dispositivo físico:** testes Robolectric/Compose **não comprovam** e **não devem ser reportados como validação** de:
   - **TalkBack / leitores de tela reais:** ordem efetiva de foco auditivo, anúncios de `liveRegion` e gestos de acessibilidade.
-  - **SAF nativo (`CreateDocument`/`OpenDocument`):** seletor de arquivos real do Android, permissões de URI concedidas pelo sistema e provedores OEM/nuvem. Em `MvpJourneyTest`, a E/S é exercitada sobre streams de arquivo via `BackupStreamIo`, **não** via activity nativa SAF.
+  - **SAF nativo (`CreateDocument`/`OpenDocument`):** seletor de arquivos real do Android, permissões de URI concedidas pelo sistema e provedores OEM/nuvem. Em testes, a E/S é exercitada sobre streams de arquivo via `BackupStreamIo`, **não** via activity nativa SAF.
   - **Renderização real em hardware:** cortes de tela (notch/cutouts), barras do sistema, teclados IME reais, fontes OEM e `fontScale` além do cálculo lógico de `Density`.
   - **Ciclo de vida real Android / ART:** `minSdk 23` em runtime com `coreLibraryDesugaring`, morte de processo pelo SO, Doze/restrições de bateria e tempo real de quadros.
 
 ## Roteiro para teste manual
 
-> Não instale nem distribua APK sem assinatura em contexto de produção; para instalar manualmente no seu aparelho, assine externamente com sua própria keystore fora do repositório (ver [build.md](build.md)). **Não** use nem busque texto ARA sem permissão/licença verificada.
+> Não instale nem distribua APK sem assinatura em contexto de produção; para instalar manualmente no seu aparelho, assine externamente com sua própria keystore fora do repositório (ver [build.md](build.md)).
 
-1. **Estado inicial sem corpus (fail-closed):**
-   - Abra **Hoje** → confirme estado *"Dataset indisponível"* (sem `%`, sem recomendações, sem botão de registro).
-   - Abra **Progresso** → confirme *"Progresso indisponível"* (sem `%`).
-   - Abra **Plano** → confirme aviso *"Nenhum dataset de leitura carregado"*.
+1. **Primeiro arranque com corpus BLIVRE:**
+   - Abra **Hoje**: sem plano salvo, confirme orientação para configurar o plano na aba Plano (sem dados fictícios).
+   - Abra **Progresso**: confirme o corpus carregado (0% de progresso, livros/capítulos listados; sem estado de dataset indisponível).
+   - Abra **Plano**: confirme que o aviso "Nenhum dataset de leitura carregado" **não** aparece e que o crédito da **Bíblia Livre (BLIVRE) — CC BY 3.0 Brasil** aparece no rodapé.
 2. **Plano e preferências offline:**
    - Em **Plano**, informe data inicial/final válidas, teste recorrência semanal e o preset **12×36**, ajuste limite diário/margem e salve.
    - Alterne tema (**Sistema** / **Claro** / **Escuro**) e *"Mostrar tempo estimado"*.
-   - Feche completamente o app e reabra em modo avião → confirme que plano e preferências persistiram.
-3. **Backup local JSON via SAF (somente plano sem corpus):**
-   - Em **Plano → Backup local (JSON)**, toque em **Exportar backup**, escolha um local no seletor nativo SAF e confirme feedback de sucesso.
+   - Feche completamente o app e reabra em modo avião → confirme que plano e preferências persistiram e o corpus foi reconhecido sem rede.
+3. **Leitura, recálculo e progresso:**
+   - Em **Hoje**, registre uma leitura recomendada e/ou uma leitura manual retroativa; confirme recálculo discreto, progresso e tempo estimado.
+   - Em **Progresso**, confirme percentual ponderado, capítulo **Parcial/Lido** e histórico; teste **Desfazer** e confirme que o progresso volta.
+4. **Backup local JSON via SAF:**
+   - Em **Plano → Backup local (JSON)**, toque em **Exportar backup**, escolha um local no seletor nativo SAF e confirme sucesso.
    - Inspecione o `.json` salvo e confirme que **não** contém texto bíblico nem `word_count`.
-   - Altere uma data no plano, salve, e toque em **Importar backup** selecionando o arquivo salvo:
-     - confirme que o diálogo **Confirmar importação** aparece;
-     - toque em **Cancelar** e confirme que o plano atual **não** mudou;
-     - repita, toque em **Confirmar importação** e confirme que os campos do plano voltaram ao valor do backup.
+   - Alterne uma leitura/plano, importe o backup e confirme o diálogo **Confirmar importação**; teste **Cancelar** (nada muda) e **Confirmar importação** (estado restaurado).
    - Teste cancelar o seletor SAF e confirme feedback neutro sem crash.
-4. **Acessibilidade e legibilidade:**
-   - Aumente o tamanho da fonte do sistema e alterne entre tema claro e escuro; confira rolagem e ausência de sobreposição nas três abas.
+5. **Acessibilidade e legibilidade:**
+   - Aumente o tamanho da fonte do sistema e alterne tema claro/escuro; confira rolagem e ausência de sobreposição nas três abas.
    - Se possível, teste navegação básica com **TalkBack** nos botões **Salvar plano**, **Exportar backup** e **Importar backup**.
-5. **Preparação legal legítima para `#3`:**
-   - Antes de qualquer geração de dataset real, confirme formalmente a licença/autorização da fonte ARA e dos limites de capítulos/versículos. Mantenha os arquivos fora do Git e use `tools/generate_dataset.py` conforme [dataset.md](dataset.md).
 
 ## Notas de escopo e fixtures
 
-- Nenhum provider fake ou flag de teste foi exposto em produção; o verificador sintético é injetado **exclusivamente** nos testes de `app/src/test/`.
-- A fonte ARA real (`#3`) permanece bloqueada; nenhuma contagem bíblica real ou texto bíblico é usado.
-- `docs/testing.md` está linkado em `docs/README.md`.
+- Nenhum provider fake ou flag de teste foi exposto em produção; verificadores sintéticos são injetados **exclusivamente** nos testes de `app/src/test/`.
+- O texto-fonte da BLIVRE não é versionado; apenas `app/src/main/assets/corpus.json` (contagens) e o crédito em `THIRD_PARTY_NOTICES.md`/UI.
+- Detalhes de proveniência, licença e reprodução estão em [dataset.md](dataset.md) e [corpus-generator.md](corpus-generator.md).
