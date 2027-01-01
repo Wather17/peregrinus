@@ -21,6 +21,14 @@ Este documento registra o estado honesto dos testes da issue `#10`, separando o 
 - APK gerado como `app-debug-unsigned.apk`; `unzip -t` passou e `apksigner verify` confirmou que não tem assinatura. Nenhuma chave de debug foi criada.
 - `adb`/platform-tools não está disponível/aceito neste runner. Não foram executados testes instrumentados, validação física, TalkBack real ou SAF nativo.
 
+## Verificação local (31/12/2026)
+
+- `python3 -m unittest discover -s tools/tests`: **10/10 passou**.
+- `:app:testDebugUnitTest`: **130 testes, 0 falhas, 0 erros**, incluindo `MvpJourneyTest` (**6/6**).
+- `:app:lintDebug` e `:app:assembleDebug`: passaram.
+- APK `app-debug-unsigned.apk` verificado com `unzip -t` e `apksigner verify`: **unsigned**, sem `META-INF` de assinatura.
+- Instrumentação, TalkBack real, SAF nativo e dispositivo físico continuam **não validados**.
+
 ## O que `MvpJourneyTest` cobre (sem alterar código de produção)
 
 1. **`defaultProductionPathsRemainFailClosedWithoutCorpusOrWithUnverifiedSixtySixBooks`:** valida `PeregrinusApp()` (Hoje, Progresso e Plano com seção **Backup local (JSON)** visível, sem `%`, sem recomendações e sem formulário de registro) e `PlanRepositoryBridge.hasLoadedCorpus` retornando `false` mesmo com 66 livros sintéticos não verificados.
