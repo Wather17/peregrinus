@@ -4,7 +4,7 @@ Planejador adaptativo de leitura bíblica para Android, offline-first e sem text
 
 Especificação completa: [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md). Índice da documentação: [docs/README.md](docs/README.md).
 
-## Funcionalidades integradas em `main` (`47a893b`)
+## Funcionalidades integradas em `main` (`bee038e`)
 
 - **Hoje** ([docs/today.md](docs/today.md)): recomendação diária com múltiplas faixas não contíguas, início futuro, fuso horário local do dispositivo, registro manual/retroativo sem dupla contagem e desfazer (`eventId`).
 - **Progresso** ([docs/progress.md](docs/progress.md)): percentual ponderado por palavras, visão por livro/capítulo (com estado parcial), histórico por data real e estimativa no ritmo observado.
