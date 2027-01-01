@@ -6,13 +6,14 @@ Este documento registra o estado honesto dos testes do MVP, separando o que foi 
 
 ## Gates da CI (`Android CI`)
 
-Workflow definido em `.github/workflows/android-ci.yml`:
+Workflow definido em `.github/workflows/android-ci.yml`, com 3 jobs paralelos (`tests-and-coverage`, `lint-and-debug-apk`, `release-r8-check`) e o agregador `build-and-test` (todos precisam retornar `success`):
 
-1. `python3 -m unittest discover -s tools/tests`
-2. Confirma ausência de `$HOME/.android/debug.keystore`
-3. `./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`
-4. Verifica integridade (`unzip -t`), ausência de assinatura (`apksigner verify` deve falhar) e ausência de `META-INF/*.RSA|DSA|EC|SF|MF` em `app/build/outputs/apk/debug/app-debug-unsigned.apk`
-5. Publica `peregrinus-debug-apk` por 7 dias
+1. **`tests-and-coverage`**: `python3 -m unittest discover -s tools/tests`, `:app:testDebugUnitTest`, gate global Kover de 85% (`koverVerifyDebug`) e verificador `scripts/verify_kover_core_data.py` (com suíte `scripts/test_verify_kover_core_data.py`) exigindo 90% de cobertura de linhas em `org/peregrinus/app/data` + `org/peregrinus/app/domain`; relatórios de teste/Kover sobem em falha.
+2. **`lint-and-debug-apk`**: confirma ausência de `$HOME/.android/debug.keystore`, roda `:app:lintDebug :app:assembleDebug`, verifica integridade (`unzip -t`), ausência de assinatura (`apksigner verify` deve falhar) e ausência de `META-INF/*.RSA|DSA|EC|SF|MF` em `app/build/outputs/apk/debug/app-debug-unsigned.apk`; publica `peregrinus-debug-apk` por 7 dias e o relatório de lint em falha.
+3. **`release-r8-check`**: compila `:app:assembleRelease` sem assinatura com `isMinifyEnabled = true`, `isShrinkResources = true` e `app/proguard-rules.pro` (preserva `SourceFile`, `LineNumberTable` e o enum `ThemeMode`); relatórios sobem em falha.
+4. **`build-and-test`**: agregador que falha se qualquer um dos 3 jobs não retornar `success`.
+
+Os jobs usam `concurrency` (cancela execuções antigas fora da `main`), caches somente leitura em PRs e `scripts/run-gradle-with-network-retry.sh` (exclusivo da CI) para até 3 tentativas em falhas transitórias de rede/HTTP 429.
 
 ## Matriz de testes
 
